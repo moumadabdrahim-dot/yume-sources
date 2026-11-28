@@ -51,7 +51,7 @@ function loadPlugin(routes = {}, extra = {}) {
   const calls = [];
   const diagnostics = [];
   const context = {
-    module: { exports: {} }, exports: {}, console, Date, Promise, JSON, Object, Array, Math,
+    module: { exports: {} }, exports: {}, console, Date, Promise, JSON, Object, Array, Math, URL, URLSearchParams,
     Number, String, RegExp, Error, isFinite, encodeURIComponent, decodeURIComponent,
     __YUME_5TV_TESTING__: true,
     __yume_diagnostic(value) { diagnostics.push(JSON.parse(value)); },
@@ -69,12 +69,143 @@ function loadPlugin(routes = {}, extra = {}) {
   return { plugin: context.module.exports, calls, diagnostics };
 }
 
+function vkFixtureFlow({ apiBody, refreshBody = JSON.stringify({ type: 'okay', data: { access_token: 'anonym.refreshed.fixture' } }), apiStatus = 200, pageOverride } = {}) {
+  const id = '5tv:episode:meet-you-at-the-blossom-1x1';
+  const embed = 'https://vk.com/video_ext.php?oid=852093534&id=456242353';
+  const token = JSON.stringify({ v: 1, id, url: embed, page: 'https://5tv.rest/episode/meet-you-at-the-blossom-1x1/', ordinal: 0, name: 'VK', kind: 'server' });
+  const scriptUrl = 'https://st.vk.com/dist/projects/vkvideo-embed/entrypoints/core_spa.fixture123.js';
+  const page = pageOverride || `<html><script async fetchpriority="high" onerror="void 0" src="${scriptUrl}"></script><script>webToken : {"access_token":"anonym.page.fixture"}</script></html>`;
+  const routes = {
+    [embed]: page,
+    [scriptUrl]: '(c=6287487,l="abcdefghijklmnop",d=123456,{clientId:c,clientSecret:l})',
+    'https://login.vk.com/?act=get_anonym_token': { body: refreshBody },
+    'https://api.vk.ru/method/video.getEmbed?v=5.291&client_id=6287487&vk_platform=vkvideo': { body: apiBody || JSON.stringify({ response: { video: { owner_id: 852093534, id: 456242353, files: {
+      mp4_720: 'https://vkvd196.okcdn.ru/video.mp4?expires=4102444800&sig=fixture-token',
+      mp4_480: 'https://vkvd196.okcdn.ru/video480.mp4?expires=4102444800&sig=fixture-token',
+      mp4_360: 'https://vkvd196.okcdn.ru/video360.mp4?expires=4102444800&sig=fixture-token',
+      hls: 'https://vkvd196.okcdn.ru/master.m3u8?expires=4102444800&sig=fixture-token',
+      hls_fmp4: 'https://vkvd196.okcdn.ru/fmp4.m3u8?expires=4102444800&sig=fixture-token',
+      dash_sep: 'https://vkvd196.okcdn.ru/manifest.mpd?expires=4102444800&sig=fixture-token',
+      mp4_1080: 'http://vkvd196.okcdn.ru/insecure.mp4',
+      unsupported: 'https://vkvd196.okcdn.ru/file.bin',
+    } } } }), status: apiStatus },
+  };
+  const extractorCalls = [];
+  const { plugin, calls, diagnostics } = loadPlugin(routes, {
+    async __yume_extract_v1(raw) {
+      const request = JSON.parse(raw);
+      extractorCalls.push(request);
+      const type = request.url.endsWith('.mpd?expires=4102444800&sig=fixture-token') ? 'dash'
+        : request.url.includes('.m3u8?') ? 'hls' : 'mp4';
+      return JSON.stringify({ streams: [{ url: request.url, type, quality: undefined, headers: { Referer: 'https://vk.com/' } }] });
+    },
+  });
+  return { id, embed, token, scriptUrl, plugin, calls, diagnostics, extractorCalls };
+}
+
+test('VK options are parsed strictly and malformed IDs or untrusted hosts are ignored', () => {
+  const { plugin } = loadPlugin();
+  assert.deepEqual({ ...plugin.__test.vkVideoExt('https://vk.com/video_ext.php?id=456242353&oid=852093534') }, {
+    ownerId: '852093534', videoId: '456242353', url: 'https://vk.com/video_ext.php?id=456242353&oid=852093534',
+  });
+  for (const invalid of [
+    'https://evil.example/video_ext.php?oid=1&id=2',
+    'http://vk.com/video_ext.php?oid=1&id=2',
+    'https://vk.com/video_ext.php?oid=1&id=bad',
+    'https://vk.com/video_ext.php?oid=1&oid=2&id=3',
+    'https://vk.com/video.php?oid=1&id=2',
+  ]) assert.equal(plugin.__test.vkVideoExt(invalid), null, invalid);
+});
+
+test('VK plugin flow refreshes token, requests all formats, verifies through central engine, and redacts diagnostics', async () => {
+  const flow = vkFixtureFlow();
+  const resolved = await flow.plugin.resolveStreamOption({ id: flow.id, token: flow.token });
+  const postCalls = flow.calls.filter(call => call.options.method === 'POST');
+  assert.equal(flow.calls[0].url, flow.embed);
+  assert.equal(flow.calls[1].url, flow.scriptUrl, 'core_spa hash is discovered from script src despite extra attributes');
+  assert.deepEqual(postCalls.map(call => call.url), [
+    'https://login.vk.com/?act=get_anonym_token',
+    'https://api.vk.ru/method/video.getEmbed?v=5.291&client_id=6287487&vk_platform=vkvideo',
+  ]);
+  assert.ok(postCalls.every(call => call.options.redirect === 'manual'));
+  const refreshForm = new URLSearchParams(postCalls[0].options.body);
+  assert.equal(refreshForm.get('type'), null);
+  assert.equal(refreshForm.get('client_id'), '6287487');
+  assert.equal(refreshForm.get('anonymous_token'), 'anonym.page.fixture');
+  const apiForm = new URLSearchParams(postCalls[1].options.body);
+  assert.deepEqual(Object.fromEntries(apiForm.entries()), {
+    owner_id: '852093534', video_id: '456242353', hash: '', partner_name: '', ref_url: 'https://5tv.rest/', track_code: '', access_token: 'anonym.refreshed.fixture',
+  });
+  assert.equal(postCalls[1].options.headers.Origin, 'https://vk.com');
+  assert.equal(postCalls[1].options.headers.Referer, 'https://vk.com/');
+  assert.equal(postCalls[1].options.headers['Content-Type'], 'application/x-www-form-urlencoded');
+  assert.equal(postCalls[1].options.headers['User-Agent'].includes('Chrome/154.0.0.0'), true);
+  assert.equal(resolved.streams.length, 6);
+  assert.deepEqual(Array.from(resolved.streams, stream => [stream.type, stream.quality]), [
+    ['mp4', '720p'], ['mp4', '480p'], ['mp4', '360p'], ['dash', undefined], ['hls', undefined], ['hls', undefined],
+  ]);
+  assert.ok(flow.diagnostics.some(row => row.stage === 'vk_token_refresh' && row.responseKind === 'type_okay_token_present'));
+  assert.ok(flow.diagnostics.some(row => row.stage === 'vk_video_get_embed' && row.responseKind === 'files_present' && row.itemCount === 6));
+  assert.ok(flow.diagnostics.some(row => row.stage === 'vk_media_options' && row.responseKind === 'central_verification_complete' && row.acceptedCount === 6));
+  assert.ok(!JSON.stringify(flow.diagnostics).includes('anonym.'));
+  assert.ok(!JSON.stringify(flow.diagnostics).includes('fixture-token'));
+  assert.ok(!JSON.stringify(flow.diagnostics).includes('vkvd196'));
+});
+
+test('VK error 15 is reported as access denied and is never treated as streams', async () => {
+  const flow = vkFixtureFlow({ apiBody: JSON.stringify({ error: { error_code: 15 } }) });
+  await assert.rejects(() => flow.plugin.resolveStreamOption({ id: flow.id, token: flow.token }), /5TV_VK_ACCESS_DENIED/);
+  assert.equal(flow.calls.filter(call => call.url.includes('/method/video.getEmbed')).length, 2, 'page token is tried once after refreshed token rejection');
+  assert.ok(flow.diagnostics.some(row => row.stage === 'vk_video_get_embed' && row.failureCode === '5TV_VK_ACCESS_DENIED'));
+  assert.ok(!flow.diagnostics.some(row => row.stage === 'resolve_success'));
+});
+
+test('VK falls back to the page token after a failed refresh and rejects missing page tokens', async () => {
+  const fallback = vkFixtureFlow({ refreshBody: JSON.stringify({ type: 'error', error: 'fixture' }) });
+  const resolved = await fallback.plugin.resolveStreamOption({ id: fallback.id, token: fallback.token });
+  assert.equal(resolved.streams.length, 6);
+  const apiCall = fallback.calls.find(call => call.url.includes('/method/video.getEmbed'));
+  assert.equal(new URLSearchParams(apiCall.options.body).get('access_token'), 'anonym.page.fixture');
+  assert.ok(fallback.diagnostics.some(row => row.stage === 'vk_token_refresh' && row.failureCode === '5TV_VK_TOKEN_REFRESH_FAILED'));
+
+  const missing = vkFixtureFlow({ pageOverride: '<html><script src="https://st.vk.com/dist/projects/vkvideo-embed/entrypoints/core_spa.fixture123.js"></script></html>' });
+  await assert.rejects(() => missing.plugin.resolveStreamOption({ id: missing.id, token: missing.token }), /5TV_VK_ANONYMOUS_TOKEN_MISSING/);
+  assert.equal(missing.calls.some(call => call.url.includes('login.vk.com')), false);
+});
+
+test('VK file extraction deduplicates formats and rejects insecure or mismatched media', () => {
+  const { plugin } = loadPlugin();
+  const ids = { ownerId: '852093534', videoId: '456242353' };
+  const result = plugin.__test.vkFiles({ response: { video: { owner_id: 852093534, id: 456242353, files: {
+    mp4_1080: 'https://cdn.example/video.mp4?sig=fixture',
+    mp4_720: 'https://cdn.example/video720.mp4?sig=fixture',
+    mp4_480: 'https://cdn.example/video720.mp4?sig=fixture',
+    hls: 'https://cdn.example/master.m3u8?sig=fixture',
+    dash_sep: 'https://cdn.example/manifest.mpd?sig=fixture',
+    insecure: 'http://cdn.example/video.mp4',
+    unsupported: 'https://cdn.example/video.bin',
+  } } } }, ids);
+  assert.deepEqual(Array.from(result.files, row => [row.format, row.type, row.quality]), [
+    ['mp4_1080', 'mp4', '1080p'], ['mp4_720', 'mp4', '720p'], ['dash_sep', 'dash', ''], ['hls', 'hls', ''],
+  ]);
+  assert.throws(() => plugin.__test.vkFiles({ response: { video: { owner_id: 1, id: 2, files: {} } } }, ids), /5TV_VK_VIDEO_IDENTITY_MISMATCH/);
+});
+
+test('VK malformed response and missing files are rejected before central verification', async () => {
+  for (const apiBody of ['not-json', JSON.stringify({ response: { video: { id: 456242353, owner_id: 852093534 } } })]) {
+    const flow = vkFixtureFlow({ apiBody });
+    flow.plugin.__test.vkVideoExt('https://vk.com/video_ext.php?oid=852093534&id=456242353');
+    await assert.rejects(() => flow.plugin.resolveStreamOption({ id: flow.id, token: flow.token }));
+    assert.deepEqual(flow.extractorCalls, []);
+  }
+});
+
 test('manifest declares an isolated API v2 release candidate with stable catalogs', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.version, '0.2.0-rc.12');
-  assert.equal(manifest.scrapers[0].version, '0.2.0-rc.12');
-  assert.match(script, /var PLUGIN_VERSION = "0\.2\.0-rc\.12";/);
+  assert.equal(manifest.version, '0.2.0-rc.13');
+  assert.equal(manifest.scrapers[0].version, '0.2.0-rc.13');
+  assert.match(script, /var PLUGIN_VERSION = "0\.2\.0-rc\.13";/);
   assert.equal(manifest.scrapers.length, 1);
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');

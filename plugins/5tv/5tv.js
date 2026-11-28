@@ -2,16 +2,10 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.0-rc.13";
+  var PLUGIN_VERSION = "0.2.0-rc.14";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
-  var VK_TIMEOUT_MS = 15000;
-  var VK_CLIENT_ID = "6287487";
-  var VK_API_VERSION = "5.291";
-  var VK_SCOPES = "audio_anonymous,video_anonymous,photos_anonymous,profile_anonymous";
-  var VK_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/154.0.0.0 Safari/537.36";
-  var VK_ALLOWED_HOSTS = ["vk.com", "www.vk.com", "st.vk.com", "login.vk.com", "api.vk.ru", "api.vk.com"];
   var ACCESS_URL_TIMEOUT_MS = 10000;
   var MAX_BODY = 4000000;
   var MAX_ITEMS = 100;
@@ -683,231 +677,12 @@
       return { pluginId: PLUGIN_ID, url: url, type: type, title: title, name: title, provider: "5TV", quality: bounded(row.quality, 80) || undefined, headers: row.headers && typeof row.headers === "object" && !Array.isArray(row.headers) ? row.headers : {}, subtitles: Array.isArray(row.subtitles) ? row.subtitles : [] };
     }).filter(Boolean);
   }
-  function vkVideoExt(url) {
-    var match = /^https:\/\/(vk\.com|www\.vk\.com)\/video_ext\.php\?([^#]*)$/i.exec(text(url));
-    if (!match) return null;
-    var values = Object.create(null);
-    match[2].split("&").forEach(function (part) {
-      var split = part.indexOf("="), rawKey = split < 0 ? part : part.slice(0, split), rawValue = split < 0 ? "" : part.slice(split + 1);
-      var key, value;
-      try { key = decodeURIComponent(rawKey.replace(/\+/g, " ")); value = decodeURIComponent(rawValue.replace(/\+/g, " ")); }
-      catch (_) { return; }
-      if (Object.prototype.hasOwnProperty.call(values, key)) values[key] = null;
-      else values[key] = value;
-    });
-    var ownerId = values.oid, videoId = values.id;
-    if (!/^-?\d{1,20}$/.test(ownerId || "") || !/^\d{1,20}$/.test(videoId || "")) return null;
-    return { ownerId: ownerId, videoId: videoId, url: text(url) };
-  }
-  function vkSafeEndpoint(url) {
-    var safe = safePublicUrl(url), host = hostFromUrl(safe);
-    return safe && VK_ALLOWED_HOSTS.indexOf(host) >= 0 ? safe : "";
-  }
-  function vkRedirectUrl(base, location) {
-    var target = text(location);
-    if (!target || /[\s\u0000-\u001f]/.test(target)) return "";
-    if (/^https:\/\//i.test(target)) return vkSafeEndpoint(target);
-    var origin = /^https:\/\/([^/?#]+)(\/[^?#]*)?(?:\?[^#]*)?(?:#.*)?$/i.exec(base);
-    if (!origin) return "";
-    if (target.slice(0, 2) === "//") return vkSafeEndpoint("https:" + target);
-    if (target.charAt(0) === "/") return vkSafeEndpoint("https://" + origin[1] + target);
-    var folder = (origin[2] || "/").replace(/[^/]*$/, "");
-    return vkSafeEndpoint("https://" + origin[1] + folder + target);
-  }
-  async function vkRequest(method, url, options) {
-    var target = vkSafeEndpoint(url);
-    if (!target) fail("5TV_VK_UNTRUSTED_ENDPOINT");
-    var opts = options || {}, headers = opts.headers || {}, body = opts.body;
-    for (var redirectCount = 0; redirectCount <= 3; redirectCount++) {
-      var response;
-      try {
-        response = await fetch(target, {
-          method: method,
-          headers: headers,
-          body: body,
-          redirect: "manual",
-          timeoutMs: VK_TIMEOUT_MS,
-        });
-      } catch (_) { fail("5TV_VK_NETWORK_ERROR"); }
-      var status = Number(response && response.status || 0);
-      if (status >= 300 && status < 400) {
-        if (method !== "GET" || redirectCount === 3) fail("5TV_VK_REDIRECT_REJECTED");
-        var location = response.headers && response.headers.get ? response.headers.get("location") : "";
-        target = vkRedirectUrl(target, location);
-        if (!target) fail("5TV_VK_REDIRECT_REJECTED");
-        continue;
-      }
-      var responseUrl = text(response && response.url);
-      if (responseUrl && !vkSafeEndpoint(responseUrl)) fail("5TV_VK_UNTRUSTED_RESPONSE_HOST");
-      var responseBody;
-      try { responseBody = await response.text(); } catch (_) { fail("5TV_VK_RESPONSE_READ_FAILED"); }
-      if (responseBody.length > (opts.maxChars || 2000000)) fail("5TV_VK_RESPONSE_TOO_LARGE");
-      return { status: status, body: responseBody, host: hostFromUrl(responseUrl || target) };
-    }
-    fail("5TV_VK_REDIRECT_REJECTED");
-  }
-  function vkFormBody(fields) {
-    return Object.keys(fields).map(function (key) {
-      return encodeURIComponent(key) + "=" + encodeURIComponent(String(fields[key] == null ? "" : fields[key])).replace(/%20/g, "+");
-    }).join("&");
-  }
-  function vkPostHeaders(referer) {
-    return {
-      "User-Agent": VK_USER_AGENT,
-      "Accept": "application/json,text/html,*/*",
-      "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-      "Referer": referer,
-      "Origin": "https://vk.com",
-      "Content-Type": "application/x-www-form-urlencoded",
-    };
-  }
-  function vkGetHeaders(referer) {
-    return {
-      "User-Agent": VK_USER_AGENT,
-      "Accept": "application/json,text/html,*/*",
-      "Accept-Language": "ar,en-US;q=0.9,en;q=0.8",
-      "Referer": referer,
-    };
-  }
-  function vkJson(body, code) {
-    var value;
-    try { value = JSON.parse(body); } catch (_) { fail(code + "_INVALID_JSON"); }
-    if (!value || typeof value !== "object" || Array.isArray(value)) fail(code + "_INVALID_JSON_OBJECT");
-    return value;
-  }
-  function vkPageToken(page) {
-    var match = /webToken\s*:\s*(\{[^{}]{1,1400}\})/.exec(page || "");
-    if (!match) fail("5TV_VK_ANONYMOUS_TOKEN_MISSING");
-    var data = vkJson(match[1], "5TV_VK_PAGE_TOKEN");
-    if (typeof data.access_token !== "string" || data.access_token.indexOf("anonym.") !== 0) fail("5TV_VK_ANONYMOUS_TOKEN_MISSING");
-    return data.access_token;
-  }
-  function vkCoreScript(page) {
-    var scripts = String(page || "").match(/<script\b[^>]*\bsrc\s*=\s*(["'])([^"']+)\1[^>]*>/gi) || [];
-    for (var i = 0; i < scripts.length; i++) {
-      var src = attr(scripts[i], "src"), candidate = src;
-      if (/^\/\//.test(candidate)) candidate = "https:" + candidate;
-      else if (/^\//.test(candidate)) candidate = "https://vk.com" + candidate;
-      var safe = vkSafeEndpoint(candidate), host = hostFromUrl(safe);
-      if (safe && host === "st.vk.com" && /\/vkvideo-embed\/entrypoints\/core_spa\.[\w.-]+\.js$/i.test(safe.split(/[?#]/)[0])) return safe;
-    }
-    fail("5TV_VK_PLAYER_CONFIG_MISSING");
-  }
-  function vkPublicSecret(script) {
-    var match = /\bc\s*=\s*6287487\s*,\s*l\s*=\s*(["'])([A-Za-z0-9_-]{12,64})\1\s*,\s*d\s*=\s*\d+/.exec(script || "");
-    return match ? match[2] : "";
-  }
-  function vkFiles(payload, ids) {
-    var rootError = payload.error && typeof payload.error === "object" ? Number(payload.error.error_code) : 0;
-    var responseError = payload.response && typeof payload.response === "object" ? Number(payload.response.error_code) : 0;
-    var apiError = rootError || responseError || 0;
-    var video = payload.response && payload.response.video;
-    var files = video && video.files;
-    if (apiError) return { errorCode: apiError, files: [] };
-    if (!video || typeof video !== "object" || !files || typeof files !== "object" || Array.isArray(files)) return { errorCode: 0, files: [] };
-    if (video.owner_id != null && String(video.owner_id) !== ids.ownerId) fail("5TV_VK_VIDEO_IDENTITY_MISMATCH");
-    if (video.id != null && String(video.id) !== ids.videoId) fail("5TV_VK_VIDEO_IDENTITY_MISMATCH");
-    var out = [], seen = Object.create(null);
-    Object.keys(files).forEach(function (format) {
-      var qualityMatch = /^mp4_(\d{3,4})$/.exec(format), expectedType = qualityMatch ? "mp4" : (format === "dash_sep" ? "dash" : ((format === "hls" || format === "hls_fmp4") ? "hls" : ""));
-      if (!expectedType || typeof files[format] !== "string") return;
-      var url = safePublicUrl(files[format]);
-      if (!url || !/^https:\/\//i.test(url) || /@/.test((/^https:\/\/([^/?#]+)/i.exec(url) || ["", ""])[1])) return;
-      if (seen[url]) return;
-      seen[url] = true;
-      out.push({ format: format, type: expectedType, quality: qualityMatch ? qualityMatch[1] + "p" : "", url: url });
-    });
-    out.sort(function (a, b) {
-      var aq = Number(a.quality.replace(/p$/, "")) || 0, bq = Number(b.quality.replace(/p$/, "")) || 0;
-      return (a.type === "mp4" ? 0 : 1) - (b.type === "mp4" ? 0 : 1) || bq - aq || a.format.localeCompare(b.format);
-    });
-    return { errorCode: 0, files: out };
-  }
-  async function resolveVkStreams(token, ids, attemptId) {
-    var started = Date.now(), pageResponse;
-    diagnostic("vk_embed", { attemptId: attemptId, host: "vk.com", optionKind: token.kind, responseKind: "request_start" });
-    try { pageResponse = await vkRequest("GET", ids.url, { headers: vkGetHeaders("https://5tv.rest/") }); }
-    catch (_) { diagnostic("vk_embed", { attemptId: attemptId, host: "vk.com", optionKind: token.kind, failureCode: "5TV_VK_EMBED_REQUEST_FAILED", elapsedMs: Date.now() - started }); fail("5TV_VK_EMBED_REQUEST_FAILED"); }
-    diagnostic("vk_embed", { attemptId: attemptId, host: pageResponse.host, optionKind: token.kind, httpStatus: pageResponse.status, responseKind: pageResponse.status >= 200 && pageResponse.status < 300 ? "http_ok" : "http_error" });
-    if (pageResponse.status < 200 || pageResponse.status >= 300) fail("5TV_VK_EMBED_HTTP_" + pageResponse.status);
-    var pageToken = vkPageToken(pageResponse.body);
-    diagnostic("vk_embed", { attemptId: attemptId, host: "vk.com", optionKind: token.kind, responseKind: "anonymous_token_present" });
-
-    var scriptUrl = vkCoreScript(pageResponse.body), scriptResponse;
-    diagnostic("vk_player_config", { attemptId: attemptId, host: "st.vk.com", optionKind: token.kind, responseKind: "request_start" });
-    try { scriptResponse = await vkRequest("GET", scriptUrl, { headers: vkGetHeaders("https://vk.com/"), maxChars: 2000000 }); }
-    catch (_) { fail("5TV_VK_PLAYER_CONFIG_REQUEST_FAILED"); }
-    if (scriptResponse.status < 200 || scriptResponse.status >= 300) fail("5TV_VK_PLAYER_CONFIG_HTTP_" + scriptResponse.status);
-    var secret = vkPublicSecret(scriptResponse.body);
-    if (!secret) fail("5TV_VK_PUBLIC_CONFIG_MISSING");
-    diagnostic("vk_player_config", { attemptId: attemptId, host: "st.vk.com", optionKind: token.kind, httpStatus: scriptResponse.status, responseKind: "public_config_present" });
-
-    var refreshedToken = "";
-    var refreshBody = vkFormBody({ client_secret: secret, client_id: VK_CLIENT_ID, scopes: VK_SCOPES, isApiOauthAnonymEnabled: "false", version: "1", app_id: VK_CLIENT_ID, anonymous_token: pageToken });
-    try {
-      var refreshed = await vkRequest("POST", "https://login.vk.com/?act=get_anonym_token", { headers: vkPostHeaders("https://vk.com/"), body: refreshBody });
-      var refreshJson = refreshed.status >= 200 && refreshed.status < 300 ? vkJson(refreshed.body, "5TV_VK_TOKEN_REFRESH") : null;
-      var candidateToken = refreshJson && refreshJson.data && refreshJson.data.access_token;
-      if (refreshJson && refreshJson.type === "okay" && typeof candidateToken === "string" && candidateToken.indexOf("anonym.") === 0) refreshedToken = candidateToken;
-      diagnostic("vk_token_refresh", { attemptId: attemptId, host: "login.vk.com", optionKind: token.kind, httpStatus: refreshed.status, responseKind: refreshedToken ? "type_okay_token_present" : (refreshJson ? "semantic_failure" : "http_error"), failureCode: refreshedToken ? undefined : "5TV_VK_TOKEN_REFRESH_FAILED" });
-    } catch (_) {
-      diagnostic("vk_token_refresh", { attemptId: attemptId, host: "login.vk.com", optionKind: token.kind, responseKind: "request_failed", failureCode: "5TV_VK_TOKEN_REFRESH_FAILED" });
-    }
-    var apiUrl = "https://api.vk.ru/method/video.getEmbed?v=" + VK_API_VERSION + "&client_id=" + VK_CLIENT_ID + "&vk_platform=vkvideo";
-    var apiFields = function (accessToken) { return vkFormBody({ owner_id: ids.ownerId, video_id: ids.videoId, hash: "", partner_name: "", ref_url: "https://5tv.rest/", track_code: "", access_token: accessToken }); };
-    async function getEmbed(accessToken) {
-      return vkRequest("POST", apiUrl, { headers: vkPostHeaders("https://vk.com/"), body: apiFields(accessToken), maxChars: 600000 });
-    }
-    var apiResponse, apiJson, media;
-    try { apiResponse = await getEmbed(refreshedToken || pageToken); }
-    catch (_) { fail("5TV_VK_VIDEO_GET_EMBED_REQUEST_FAILED"); }
-    if (apiResponse.status < 200 || apiResponse.status >= 300) fail("5TV_VK_VIDEO_GET_EMBED_HTTP_" + apiResponse.status);
-    apiJson = vkJson(apiResponse.body, "5TV_VK_VIDEO_GET_EMBED");
-    media = vkFiles(apiJson, ids);
-    diagnostic("vk_video_get_embed", { attemptId: attemptId, host: "api.vk.ru", optionKind: token.kind, httpStatus: apiResponse.status, responseKind: media.errorCode ? "api_error_" + media.errorCode : (media.files.length ? "files_present" : "files_missing"), itemCount: media.files.length, failureCode: media.errorCode === 15 ? "5TV_VK_ACCESS_DENIED" : undefined });
-    if (!media.files.length && media.errorCode && refreshedToken) {
-      try { apiResponse = await getEmbed(pageToken); }
-      catch (_) { fail("5TV_VK_VIDEO_GET_EMBED_REQUEST_FAILED"); }
-      if (apiResponse.status < 200 || apiResponse.status >= 300) fail("5TV_VK_VIDEO_GET_EMBED_HTTP_" + apiResponse.status);
-      apiJson = vkJson(apiResponse.body, "5TV_VK_VIDEO_GET_EMBED");
-      media = vkFiles(apiJson, ids);
-      diagnostic("vk_video_get_embed", { attemptId: attemptId, host: "api.vk.ru", optionKind: token.kind, httpStatus: apiResponse.status, responseKind: "page_retry_" + (media.errorCode ? "api_error_" + media.errorCode : (media.files.length ? "files_present" : "files_missing")), itemCount: media.files.length, failureCode: media.errorCode === 15 ? "5TV_VK_ACCESS_DENIED" : undefined });
-    }
-    if (!media.files.length) fail(media.errorCode === 15 ? "5TV_VK_ACCESS_DENIED" : "5TV_VK_NO_MEDIA_FILES");
-    diagnostic("vk_media_options", { attemptId: attemptId, host: "api.vk.ru", optionKind: token.kind, responseKind: "validated_file_schema", itemCount: media.files.length });
-
-    var accepted = [], seenOutput = Object.create(null);
-    for (var i = 0; i < media.files.length; i++) {
-      var file = media.files[i], raw;
-      try {
-        raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: PLUGIN_ID, url: file.url, referrer: "https://vk.com/", headers: { "User-Agent": VK_USER_AGENT, "Referer": "https://vk.com/" }, timeoutMs: 20000, perAttemptTimeoutMs: 6000 }));
-      } catch (_) { continue; }
-      var payload;
-      try { payload = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (_) { continue; }
-      var verified = mapExtracted(payload, "سيرفر " + (token.ordinal + 1));
-      verified.forEach(function (stream) {
-        if (stream.type !== file.type || seenOutput[stream.url]) return;
-        seenOutput[stream.url] = true;
-        if (!stream.quality && file.quality) stream.quality = file.quality;
-        accepted.push(stream);
-      });
-    }
-    diagnostic("vk_media_options", { attemptId: attemptId, host: "api.vk.ru", optionKind: token.kind, responseKind: "central_verification_complete", itemCount: media.files.length, candidateCount: media.files.length, acceptedCount: accepted.length, sourceCount: accepted.length, failureCode: accepted.length ? undefined : "5TV_VK_NO_VERIFIED_STREAMS", elapsedMs: Date.now() - started });
-    if (!accepted.length) fail("5TV_VK_NO_VERIFIED_STREAMS");
-    return accepted;
-  }
   async function resolveStreamOption(args) {
     var id = text(args && args.id), parsed = parseId(id); if (parsed.kind !== "m" && parsed.kind !== "e") fail("5TV_STREAM_ID_REQUIRED");
     var attemptId = newDiagnosticAttemptId(), token = parseToken(args && args.token, id), stageHost = hostFromUrl(token.url);
     diagnostic("resolve_start", { attemptId: attemptId, host: stageHost, optionKind: token.kind || "unknown", metadataPresent: positiveInt(token.objectId) != null && positiveInt(token.serverId) != null });
     try {
       if (typeof root.__yume_extract_v1 !== "function") fail("5TV_EXTRACTOR_UNAVAILABLE");
-      var vkIds = token.kind === "server" ? vkVideoExt(token.url) : null;
-      if (vkIds) {
-        var vkStreams = await resolveVkStreams(token, vkIds, attemptId);
-        diagnostic("resolve_success", { attemptId: attemptId, host: "vk.com", optionKind: token.kind, sourceCount: vkStreams.length, streamCount: vkStreams.length });
-        return { streams: vkStreams };
-      }
       if (signedWatchHost(token.url) && token.kind !== "download" && token.kind !== "player" &&
           (token.kind !== "server" || !positiveInt(token.objectId) || !positiveInt(token.serverId))) {
         token = await refreshSignedServerOption(token, id, attemptId);
@@ -1000,5 +775,5 @@
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search, getDetails: getDetails, getStreams: getStreams, resolveStreamOption: resolveStreamOption };
   if (root && root.module) root.module.exports = plugin;
-  if (root && root.__YUME_5TV_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, decodeHtmlAttributeEntities: decodeHtmlAttributeEntities, extract71StreamMediaFromHtml: extract71StreamMediaFromHtml, hgCloudPlayerUrl: hgCloudPlayerUrl, normalizeDigits: normalizeDigits, cleanTitleForTmdb: cleanTitleForTmdb, searchTitleForTmdb: searchTitleForTmdb, pathParts: pathParts, idFor: idFor, parseId: parseId, posterCard: posterCard, catalogItems: catalogItems, parseDetailsPage: parseDetailsPage, parseSeasonPanels: parseSeasonPanels, serverOptions: serverOptions, parseToken: parseToken, mapExtracted: mapExtracted, signedAccessUrl: signedAccessUrl, requestSignedAccessUrl: requestSignedAccessUrl, vkVideoExt: vkVideoExt, vkFiles: vkFiles, resolveVkStreams: resolveVkStreams, hasNextPage: hasNextPage, isVerificationPage: isVerificationPage, searchFormOptions: searchFormOptions, categoryOptions: categoryOptions, discoverSearchPath: discoverSearchPath, homeCatalogIds: HOME_CATALOG_IDS.slice() };
+  if (root && root.__YUME_5TV_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, decodeHtmlAttributeEntities: decodeHtmlAttributeEntities, extract71StreamMediaFromHtml: extract71StreamMediaFromHtml, hgCloudPlayerUrl: hgCloudPlayerUrl, normalizeDigits: normalizeDigits, cleanTitleForTmdb: cleanTitleForTmdb, searchTitleForTmdb: searchTitleForTmdb, pathParts: pathParts, idFor: idFor, parseId: parseId, posterCard: posterCard, catalogItems: catalogItems, parseDetailsPage: parseDetailsPage, parseSeasonPanels: parseSeasonPanels, serverOptions: serverOptions, parseToken: parseToken, mapExtracted: mapExtracted, signedAccessUrl: signedAccessUrl, requestSignedAccessUrl: requestSignedAccessUrl, refreshSignedServerOption: refreshSignedServerOption, hasNextPage: hasNextPage, isVerificationPage: isVerificationPage, searchFormOptions: searchFormOptions, categoryOptions: categoryOptions, discoverSearchPath: discoverSearchPath, homeCatalogIds: HOME_CATALOG_IDS.slice() };
 })(typeof globalThis !== "undefined" ? globalThis : this);

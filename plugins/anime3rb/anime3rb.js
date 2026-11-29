@@ -2,13 +2,15 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.3";
+  var PLUGIN_VERSION = "0.1.0-rc.4";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
   var MAX_BODY = 4000000;
   var MAX_ITEMS = 60;
   var MAX_EPISODES = 3000;
+  var MAX_ALTERNATE_TITLES = 16;
+  var MAX_ALTERNATE_TITLE_LENGTH = 180;
   var CATALOGS = {
     pinned: { path: "/", title: "الأنميات المثبتة", type: "series", homeSlice: "pinned" },
     "latest-episodes": { path: "/", title: "أحدث الحلقات", type: "series", homeSlice: "latest" },
@@ -385,6 +387,37 @@
     out.sort(function (a, b) { return (a.episode == null ? 999999 : a.episode) - (b.episode == null ? 999999 : b.episode); });
     return out;
   }
+  function alternateTitleKey(value) {
+    return text(value).toLowerCase().replace(/[\s\u200b.,:;!?'’"“”()\[\]{}\-–—_]+/g, "");
+  }
+  function alternateTitlePriority(value) {
+    if (/[A-Za-z]/.test(value)) return 0;
+    if (/[\u3040-\u30ff\u3400-\u9fff]/.test(value)) return 1;
+    return 2;
+  }
+  function alternateTitleRows(html) {
+    var section = /<label\b[^>]*>\s*أسماء\s+أخرى\s*:\s*<\/label>\s*<div\b[^>]*>([\s\S]{0,16000}?)<\/div>/i.exec(html || "");
+    if (!section) return [];
+    var re = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi, match, rows = [], seen = Object.create(null), order = 0;
+    while ((match = re.exec(section[1])) && rows.length < MAX_ALTERNATE_TITLES) {
+      var title = bounded(cleanHtml(match[1]), MAX_ALTERNATE_TITLE_LENGTH);
+      var key = alternateTitleKey(title);
+      if (title && key && !seen[key]) {
+        seen[key] = true;
+        rows.push({ title: title, priority: alternateTitlePriority(title), order: order++ });
+      }
+    }
+    rows.sort(function (a, b) { return a.priority - b.priority || a.order - b.order; });
+    return rows.map(function (row) { return row.title; });
+  }
+  function externalIdsFromDetails(html) {
+    var mal = /https:\/\/(?:www\.)?myanimelist\.net\/anime\/(\d{1,12})(?:[/?#"']|$)/i.exec(html || "");
+    var anidb = /https:\/\/anidb\.net\/perl-bin\/animedb\.pl\?[^"']*?\baid=(\d{1,12})(?:&|&amp;|["']|$)/i.exec(html || "");
+    var ids = {};
+    if (mal) ids.mal = mal[1];
+    if (anidb) ids.anidb = anidb[1];
+    return Object.keys(ids).length ? ids : undefined;
+  }
   function parseDetails(html, id) {
     var parsed = parseId(id), title = first(html, /<h1\b[^>]*>[\s\S]*?<span\b[^>]*>([\s\S]*?)<\/span>/i);
     if (!title) fail("ANIME3RB_DETAILS_TITLE_MISSING");
@@ -394,6 +427,11 @@
     while ((gm = genreRe.exec(html || "")) && genres.length < 30) genres.push(cleanHtml(gm[2]));
     var rating = Number(first(html, /<span\b[^>]*class=["']sr-only["'][^>]*>التقييم<\/span>\s*([0-9.]+)/i));
     var yearMatch = /title\s*=\s*(["'])((?:19|20)\d{2})-[^"']*\1/i.exec(html || "");
+    var alternateTitles = alternateTitleRows(html), preferredSearchTitle = "";
+    for (var i = 0; i < alternateTitles.length; i++) {
+      if (/[A-Za-z]/.test(alternateTitles[i])) { preferredSearchTitle = alternateTitles[i]; break; }
+    }
+    if (!preferredSearchTitle && alternateTitles.length) preferredSearchTitle = alternateTitles[0];
     return {
       pluginId: PLUGIN_ID, nativeId: parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type), type: parsed.type, title: bounded(title, 300),
       poster: posterTag ? imageUrl(attr(posterTag[0], "src")) : undefined,
@@ -401,7 +439,11 @@
       description: bounded(first(html, /<p\b[^>]*class=["']synopsis["'][^>]*>([\s\S]*?)<\/p>/i), 10000) || undefined,
       year: yearMatch ? Number(yearMatch[2]) : undefined,
       rating: isFinite(rating) && rating > 0 ? rating : undefined,
-      genres: dedupe(genres.filter(Boolean), function (value) { return value; }), hasParentStreams: false
+      genres: dedupe(genres.filter(Boolean), function (value) { return value; }),
+      searchTitle: bounded(preferredSearchTitle, MAX_ALTERNATE_TITLE_LENGTH) || undefined,
+      alternateTitles: alternateTitles,
+      externalIds: externalIdsFromDetails(html),
+      hasParentStreams: false
     };
   }
   async function getDetails(args) {
@@ -464,5 +506,5 @@
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search, getDetails: getDetails, getStreams: getStreams, resolveStreamOption: resolveStreamOption };
   if (root && root.module) root.module.exports = plugin;
-  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, mapSearchCards: mapSearchCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, queryUrl: queryUrl, cookieHeader: cookieHeader, componentTag: componentTag, catalogIds: HOME_IDS.slice() };
+  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, mapSearchCards: mapSearchCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, alternateTitleRows: alternateTitleRows, externalIdsFromDetails: externalIdsFromDetails, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, queryUrl: queryUrl, cookieHeader: cookieHeader, componentTag: componentTag, catalogIds: HOME_IDS.slice() };
 })(typeof globalThis !== "undefined" ? globalThis : this);

@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.3';
+const VERSION = '0.1.0-rc.4';
 
 const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
 <div class="title-card"><a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full">
@@ -25,6 +25,16 @@ const detailHtml = (kind = 'مسلسل تلفزيوني', episodes = [1, '12.5']
  <span class="sr-only">التقييم</span> 8.75 <td title="2024-04-01">ربيع 2024</td>
  <p class="synopsis">قصة تجريبية آمنة</p>
 </section><div class="video-list">${episodes.map(n => `<a href="https://anime3rb.com/episode/demo-anime/${n}"><span>الحلقة ${n}</span><img src="https://images.anime3rb.com/demo/ep-${n}.jpg"></a>`).join('')}</div>`;
+const animeDetailsWithAliases = `<section style="background: url('https://images.anime3rb.com/demo/backdrop.jpg')">
+ <img src="https://images.anime3rb.com/demo/poster.jpg" alt="بوستر Kuroshitsuji">
+ <h1><span>Kuroshitsuji: Kishuku Gakkou-hen</span></h1><td title="2024-04-13">ربيع 2024</td>
+ <label>أسماء أخرى :</label><div class="flex flex-wrap gap-1.5">
+ <h2>Black Butler: Public School Arc</h2><h2>黒執事 -寄宿学校編-</h2>
+ <h2>Black Butler: Public School Edition</h2><h2> Black Butler: Public School Arc </h2>
+ <h2>الخادم الأسود: فصل المدرسة الداخلية</h2></div>
+ <label>المصادر :</label><div><a href="https://myanimelist.net/anime/55855/Kuroshitsuji__Kishuku_Gakkou-hen">myanimelist</a>
+ <a href="https://anidb.net/perl-bin/animedb.pl?show=anime&amp;aid=18100">anidb</a></div>
+ </section><div class="video-list"></div>`;
 const episodeHtml = `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/abc-def?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
 const homeHtml = `<script type="application/ld+json">{"name":"الأنميات المثبتة","name2":"أحدث الحلقات","name3":"آخر الأنميات المضافة"}</script><h2>الأنميات المثبتة</h2>${videoCard('pinned-anime', 'Pinned Anime', 1)}<h3>أحدث الحلقات</h3>${videoCard('latest-anime', 'Latest Anime', 9)}<h3>آخر الأنميات المضافة</h3>${card('added-anime', 'Added Anime')}`;
 const searchPage = `<meta name="csrf-token" content="csrf-redacted"><div data-update-uri="/livewire-a1b2c3/update"><div wire:name="search" wire:snapshot="{&quot;data&quot;:{&quot;query&quot;:&quot;&quot;}}"></div></div>`;
@@ -62,7 +72,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.3 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.4 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -265,8 +275,40 @@ test('details for series expose metadata, backdrop, genres and ordered fractiona
   assert.equal(result.item.backdrop, 'https://images.anime3rb.com/demo/backdrop.jpg');
   assert.equal(result.item.year, 2024);
   assert.equal(result.item.rating, 8.75);
+  assert.deepEqual(Array.from(result.item.alternateTitles), []);
+  assert.equal(result.item.searchTitle, undefined);
+  assert.equal(result.item.externalIds, undefined);
   assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 12.5]);
   assert.equal(result.episodes[0].thumbnail, 'https://images.anime3rb.com/demo/ep-1.jpg');
+});
+test('detail parsing extracts scoped multilingual aliases and external IDs without changing the display title', async () => {
+  const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/titles/kuroshitsuji-kishuku-gakkou-hen': animeDetailsWithAliases });
+  const result = await plugin.getDetails({ id: 'series:kuroshitsuji-kishuku-gakkou-hen' });
+
+  assert.equal(calls.length, 1, 'aliases must come from the existing details response');
+  assert.equal(result.item.title, 'Kuroshitsuji: Kishuku Gakkou-hen');
+  assert.equal(result.item.searchTitle, 'Black Butler: Public School Arc');
+  assert.deepEqual(Array.from(result.item.alternateTitles), [
+    'Black Butler: Public School Arc',
+    'Black Butler: Public School Edition',
+    '黒執事 -寄宿学校編-',
+    'الخادم الأسود: فصل المدرسة الداخلية'
+  ]);
+  assert.deepEqual({ ...result.item.externalIds }, { mal: '55855', anidb: '18100' });
+});
+test('alternate title extraction decodes entities, removes duplicates, ignores unrelated headings and bounds values', () => {
+  const html = `<label>أسماء أخرى :</label><div><h2>One &amp; Two</h2><h2> One & Two </h2><h2>${'x'.repeat(181)}</h2><h3>Unrelated title</h3></div>`;
+  assert.deepEqual(Array.from(loadPlugin().plugin.__test.alternateTitleRows(html)), ['One & Two']);
+  assert.deepEqual(Array.from(loadPlugin().plugin.__test.alternateTitleRows(`<label>أسماء أخرى :</label><div><p>Not a title</p></div>`)), []);
+});
+test('external IDs accept only known MAL and AniDB URL shapes and remain separate from TMDB IDs', () => {
+  const ids = loadPlugin().plugin.__test.externalIdsFromDetails(
+    `<a href="https://myanimelist.net/anime/12345/title">MAL</a><a href="https://anidb.net/perl-bin/animedb.pl?show=anime&amp;aid=67890">AniDB</a><a href="https://example.test/anime/777">other</a>`
+  );
+  assert.deepEqual({ ...ids }, { mal: '12345', anidb: '67890' });
+  assert.equal(ids.tmdb, undefined);
+  assert.equal(ids.imdb, undefined);
+  assert.equal(loadPlugin().plugin.__test.externalIdsFromDetails('<a href="https://example.test/anime/123">Other</a>'), undefined);
 });
 test('movie detail pages remain movies and expose all explicit parts', async () => {
   const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml('فيلم', [1, 2]) }).plugin.getDetails({ id: 'movie:demo-anime' });

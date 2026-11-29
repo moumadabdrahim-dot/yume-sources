@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.6";
+  var PLUGIN_VERSION = "0.1.0-rc.7";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -379,7 +379,7 @@
     diagnostic("search_result", { host: "anime3rb.com", itemCount: items.length, page: page });
     return { groupId: group, items: items, page: { nextCursor: more ? String(page + 1) : null, hasMore: more } };
   }
-  function episodeRows(html) {
+  function htmlEpisodeRows(html) {
     var re = /<a\b[^>]*href\s*=\s*(["'])(https:\/\/anime3rb\.com\/episode\/([a-z0-9-]+)\/([^"'/?#]+))\1[^>]*>[\s\S]*?<\/a>/gi;
     var out = [], match;
     while ((match = re.exec(html || "")) && out.length < MAX_EPISODES) {
@@ -391,6 +391,90 @@
     out = dedupe(out, function (row) { return row.nativeId; });
     out.sort(function (a, b) { return (a.episode == null ? 999999 : a.episode) - (b.episode == null ? 999999 : b.episode); });
     return out;
+  }
+  function jsonLdTypes(value) {
+    var types = value && value["@type"];
+    return Array.isArray(types) ? types : (types ? [types] : []);
+  }
+  function hasJsonLdType(value, accepted) {
+    return jsonLdTypes(value).some(function (type) {
+      var name = String(type).split(/[\/#]/).pop();
+      return accepted.indexOf(name) >= 0;
+    });
+  }
+  function pathOfAnime3rb(value) {
+    var url = siteUrl(value);
+    if (!url) return "";
+    try {
+      var parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "anime3rb.com" || parsed.username || parsed.password) return "";
+      return parsed.pathname;
+    } catch (_) { return ""; }
+  }
+  function jsonLdSeriesMatches(value, slug) {
+    if (!value || typeof value !== "object" || !hasJsonLdType(value, ["TVSeries", "CreativeWorkSeries"])) return false;
+    var expected = "/titles/" + slug;
+    return [value.url, value["@id"]].some(function (candidate) {
+      var path = pathOfAnime3rb(candidate);
+      return path === expected || path === expected + "/";
+    });
+  }
+  function jsonLdEpisodeRows(html, slug) {
+    var re = /<script\b[^>]*\btype\s*=\s*(["'])application\/ld\+json(?:\s*;[^"']*)?\1[^>]*>([\s\S]*?)<\/script>/gi;
+    var match, scanned = 0, series = null;
+    while ((match = re.exec(html || "")) && scanned < 32) {
+      scanned++;
+      if (match[2].length > MAX_BODY) continue;
+      var document; try { document = JSON.parse(match[2]); } catch (_) { continue; }
+      var roots = Array.isArray(document) ? document : [document];
+      for (var i = 0; i < roots.length && !series; i++) {
+        var root = roots[i];
+        var entities = root && Array.isArray(root["@graph"]) ? root["@graph"] : [root];
+        for (var j = 0; j < entities.length; j++) {
+          if (jsonLdSeriesMatches(entities[j], slug) && Array.isArray(entities[j].episode)) {
+            series = entities[j]; break;
+          }
+        }
+      }
+    }
+    if (!series || !series.episode.length || series.episode.length > MAX_EPISODES) return null;
+    var rows = [], seen = Object.create(null), complete = true;
+    series.episode.forEach(function (episode) {
+      if (!episode || typeof episode !== "object" || !hasJsonLdType(episode, ["Episode", "TVEpisode"])) { complete = false; return; }
+      var path = pathOfAnime3rb(episode.url || episode["@id"]);
+      var match = new RegExp("^/episode/" + slug + "/([^/]+)/?$").exec(path);
+      if (!match) { complete = false; return; }
+      var number; try { number = decodeURIComponent(match[1]); } catch (_) { complete = false; return; }
+      if (!/^[^\s/:?#]{1,32}$/.test(number) || text(episode.episodeNumber) !== number) { complete = false; return; }
+      var id = episodeId(slug, number);
+      if (seen[id]) { complete = false; return; }
+      seen[id] = true;
+      rows.push({
+        pluginId: PLUGIN_ID, nativeId: id, season: 1,
+        episode: /^[0-9]+(?:\.[0-9]+)?$/.test(number) ? Number(number) : undefined,
+        title: bounded(episode.name, 300) || ("الحلقة " + number)
+      });
+    });
+    rows.sort(function (a, b) { return (a.episode == null ? 999999 : a.episode) - (b.episode == null ? 999999 : b.episode); });
+    return { rows: rows, complete: complete && rows.length === series.episode.length };
+  }
+  function episodeRows(html, expectedSlug) {
+    var htmlRows = htmlEpisodeRows(html);
+    if (!expectedSlug || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(expectedSlug)) return htmlRows;
+    var structured = jsonLdEpisodeRows(html, expectedSlug);
+    if (!structured || !structured.rows.length) return htmlRows;
+    var htmlById = Object.create(null), jsonById = Object.create(null);
+    htmlRows.forEach(function (row) { htmlById[row.nativeId] = row; });
+    structured.rows.forEach(function (row) { jsonById[row.nativeId] = row; });
+    var htmlIsSubset = htmlRows.every(function (row) { return !!jsonById[row.nativeId]; });
+    var useStructured = structured.complete && (htmlRows.length === 0 || htmlIsSubset);
+    var base = useStructured ? structured.rows : htmlRows;
+    return base.map(function (row) {
+      var htmlRow = htmlById[row.nativeId], jsonRow = jsonById[row.nativeId];
+      var merged = Object.assign({}, htmlRow || {}, row, jsonRow || {});
+      if (htmlRow && htmlRow.thumbnail) merged.thumbnail = htmlRow.thumbnail;
+      return merged;
+    });
   }
   function alternateTitleKey(value) {
     return text(value).toLowerCase().replace(/[\s\u200b.,:;!?'’"“”()\[\]{}\-–—_]+/g, "");
@@ -454,7 +538,7 @@
   async function getDetails(args) {
     var parsed = parseId(args && args.id); if (parsed.kind === "episode") parsed = { kind: "title", type: "series", slug: parsed.slug };
     var id = parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type);
-    var html = await requestHtml(urlFor(parsed), "details", { maxResponseBytes: MAX_BODY }), episodes = episodeRows(html), item = parseDetails(html, id);
+    var html = await requestHtml(urlFor(parsed), "details", { maxResponseBytes: MAX_BODY }), episodes = episodeRows(html, parsed.slug), item = parseDetails(html, id);
     if (item.type !== parsed.type) {
       diagnostic("details_failed", { host: "anime3rb.com", responseKind: "type_mismatch", episodeCount: episodes.length, failureCode: "ANIME3RB_DETAILS_TYPE_MISMATCH" });
       fail("ANIME3RB_DETAILS_TYPE_MISMATCH");

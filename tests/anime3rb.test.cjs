@@ -7,8 +7,9 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.6';
+const VERSION = '0.1.0-rc.7';
 const onePieceEpisodes = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-video-list.html'), 'utf8');
+const onePieceSeriesJsonLd = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-series.json'), 'utf8');
 
 const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
 <div class="title-card"><a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full">
@@ -39,6 +40,21 @@ const animeDetailsWithAliases = `<section style="background: url('https://images
 const episodeHtml = `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/abc-def?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
 const episodePage = number => `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/one-piece-${number}?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
 const paddedEpisodePage = (size, html = episodeHtml) => html + `<!--${'x'.repeat(Math.max(0, size - html.length - 7))}-->`;
+const structuredEpisode = (slug, number, overrides = {}) => ({
+  '@type': 'Episode', episodeNumber: String(number), name: `JSON episode ${number}`,
+  url: `https://anime3rb.com/episode/${slug}/${encodeURIComponent(String(number))}`,
+  ...overrides
+});
+const structuredDetailHtml = (slug, htmlNumbers, jsonNumbers, mutate) => {
+  const episodes = jsonNumbers.map(number => structuredEpisode(slug, number));
+  if (mutate) mutate(episodes);
+  const series = {
+    '@type': 'TVSeries', '@id': `https://anime3rb.com/titles/${slug}#series`,
+    url: `https://anime3rb.com/titles/${slug}`, episode: episodes
+  };
+  const ld = JSON.stringify({ '@context': 'https://schema.org', '@graph': [series] });
+  return `<script type="application/ld+json">${ld}</script>${detailHtml('مسلسل تلفزيوني', htmlNumbers).replace(/demo-anime/g, slug)}`;
+};
 const homeHtml = `<script type="application/ld+json">{"name":"الأنميات المثبتة","name2":"أحدث الحلقات","name3":"آخر الأنميات المضافة"}</script><h2>الأنميات المثبتة</h2>${videoCard('pinned-anime', 'Pinned Anime', 1)}<h3>أحدث الحلقات</h3>${videoCard('latest-anime', 'Latest Anime', 9)}<h3>آخر الأنميات المضافة</h3>${card('added-anime', 'Added Anime')}`;
 const searchPage = `<meta name="csrf-token" content="csrf-redacted"><div data-update-uri="/livewire-a1b2c3/update"><div wire:name="search" wire:snapshot="{&quot;data&quot;:{&quot;query&quot;:&quot;&quot;}}"></div></div>`;
 const searchResponse = html => JSON.stringify({ components: [{ effects: { html } }] });
@@ -75,7 +91,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.6 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.7 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -298,6 +314,69 @@ test('One Piece source fixture contains all 1180 linked episodes and getDetails 
   assert.equal(result.episodes.at(-1).episode, 1180);
   assert.deepEqual(Array.from(result.episodes, row => row.episode), Array.from({ length: 1180 }, (_, index) => index + 1));
   assert(Buffer.byteLength(JSON.stringify(result)) < 1_000_000, 'the converted details payload stays below the legacy one-megabyte transport cap');
+});
+test('complete One Piece JSON-LD fills missing HTML episodes and keeps source identities, titles and thumbnails', async () => {
+  const htmlEpisodes = Array.from({ length: 511 }, (_, index) => index + 1);
+  const html = `<script type="application/ld+json">${onePieceSeriesJsonLd}</script>${detailHtml('مسلسل تلفزيوني', htmlEpisodes).replace(/demo-anime/g, 'one-piece')}`;
+  const { plugin } = loadPlugin({ 'https://anime3rb.com/titles/one-piece': html });
+  const result = await plugin.getDetails({ id: 'series:one-piece' });
+  assert.equal(result.episodes.length, 1180);
+  for (const number of [511, 512, 1000, 1180]) assert(result.episodes.some(row => row.nativeId === `episode:one-piece:${number}`));
+  assert.equal(result.episodes.find(row => row.nativeId === 'episode:one-piece:1').title, 'الحلقة 1 - أنا لوفي! الرجل الذي سيصبح ملك القراصنة!');
+  assert.equal(result.episodes.find(row => row.nativeId === 'episode:one-piece:1').thumbnail, 'https://images.anime3rb.com/demo/ep-1.jpg');
+  assert.match(result.episodes.at(-1).title, /الحلقة 1180/);
+  assert.equal(new Set(Array.from(result.episodes, row => row.nativeId)).size, 1180);
+});
+test('short series combine matching HTML and JSON-LD while preserving decimal and special episode IDs', async () => {
+  const numbers = ['1', '12.5', 'ova'];
+  const html = structuredDetailHtml('short-series', numbers, numbers);
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/short-series': html }).plugin.getDetails({ id: 'series:short-series' });
+  assert.deepEqual(Array.from(result.episodes, row => row.nativeId), numbers.map(n => `episode:short-series:${n}`));
+  assert.equal(result.episodes[1].episode, 12.5);
+  assert.equal(result.episodes[2].episode, undefined);
+  assert.equal(result.episodes[2].title, 'JSON episode ova');
+});
+test('a complete matching JSON-LD episode list remains usable when the HTML list is empty', async () => {
+  const html = structuredDetailHtml('json-only-series', [], [1, 2, 3]);
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/json-only-series': html }).plugin.getDetails({ id: 'series:json-only-series' });
+  assert.deepEqual(Array.from(result.episodes, row => row.nativeId), [1, 2, 3].map(n => `episode:json-only-series:${n}`));
+  assert.equal(result.episodes[2].title, 'JSON episode 3');
+});
+test('JSON-LD schema URLs and type arrays are accepted for a matching series and its episodes', async () => {
+  let html = structuredDetailHtml('schema-series', [], [1, 2]);
+  html = html.replace('"@type":"TVSeries"', '"@type":["https://schema.org/TVSeries","CreativeWorkSeries"]')
+    .replace(/"@type":"Episode"/g, '"@type":"https://schema.org/Episode"');
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/schema-series': html }).plugin.getDetails({ id: 'series:schema-series' });
+  assert.deepEqual(Array.from(result.episodes, row => row.nativeId), ['episode:schema-series:1', 'episode:schema-series:2']);
+});
+test('films and multi-part titles keep HTML parts when JSON-LD describes a Movie', async () => {
+  const html = `<script type="application/ld+json">${JSON.stringify({ '@type': 'Movie', url: 'https://anime3rb.com/titles/movie', episode: [structuredEpisode('movie', 1)] })}</script>${detailHtml('فيلم', [1, 2]).replace(/demo-anime/g, 'movie')}`;
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/movie': html }).plugin.getDetails({ id: 'movie:movie' });
+  assert.deepEqual(Array.from(result.episodes, row => row.nativeId), ['episode:movie:1', 'episode:movie:2']);
+});
+test('missing, malformed or incomplete JSON-LD preserves the complete HTML episode list', async () => {
+  const htmlRows = detailHtml('مسلسل تلفزيوني', [1, 2, 3]);
+  const malformed = `<script type="application/ld+json">{invalid</script>${htmlRows}`;
+  const incomplete = structuredDetailHtml('demo-anime', [1, 2, 3], [1, 2]);
+  for (const html of [htmlRows, malformed, incomplete]) {
+    const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': html }).plugin.getDetails({ id: 'series:demo-anime' });
+    assert.deepEqual(Array.from(result.episodes, row => row.nativeId), [1, 2, 3].map(n => `episode:demo-anime:${n}`));
+  }
+});
+test('JSON-LD rejects foreign or mismatched episode links and duplicate identities, then falls back to HTML', async () => {
+  const badLink = structuredDetailHtml('demo-anime', [1, 2], [1, 2], rows => { rows[1].url = 'https://evil.example/episode/demo-anime/2'; });
+  const duplicate = structuredDetailHtml('demo-anime', [1, 2], [1, 2], rows => { rows[1].url = rows[0].url; rows[1].episodeNumber = rows[0].episodeNumber; });
+  const wrongWork = structuredDetailHtml('other-series', [], [1, 2]) + detailHtml('مسلسل تلفزيوني', [1, 2]);
+  for (const html of [badLink, duplicate, wrongWork]) {
+    const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': html }).plugin.getDetails({ id: 'series:demo-anime' });
+    assert.deepEqual(Array.from(result.episodes, row => row.nativeId), [1, 2].map(n => `episode:demo-anime:${n}`));
+  }
+});
+test('complete JSON-LD with extra valid episodes wins over shorter HTML but never fabricates an episode', async () => {
+  const html = structuredDetailHtml('demo-anime', [1, 3], [1, 2, 3]);
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': html }).plugin.getDetails({ id: 'series:demo-anime' });
+  assert.deepEqual(Array.from(result.episodes, row => row.nativeId), [1, 2, 3].map(n => `episode:demo-anime:${n}`));
+  assert.equal(result.episodes[1].title, 'JSON episode 2');
 });
 test('details request declares a bounded large response and rejects the native truncation marker', async () => {
   const truncated = detailHtml().replace('</div>', '</div>') + '\n...[truncated]';

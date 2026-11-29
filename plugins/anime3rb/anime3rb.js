@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.5";
+  var PLUGIN_VERSION = "0.1.0-rc.6";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -481,7 +481,7 @@
       episode = parseId(availableEpisodes[0].nativeId);
     }
     if (episode.kind !== "episode") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
-    var page = urlFor(episode), html = await requestHtml(page, "streams"), player = playerUrl(html);
+    var page = urlFor(episode), html = await requestHtml(page, "streams", { maxResponseBytes: MAX_BODY }), player = playerUrl(html);
     if (!player) fail("ANIME3RB_PLAYER_URL_MISSING");
     return { options: [{ pluginId: PLUGIN_ID, nativeId: id, token: JSON.stringify({ v: 2, id: id, episodeId: episodeId(episode.slug, episode.number), page: page, player: player }), title: "سيرفر 1", name: "Vid3rb", provider: "Anime3rb" }] };
   }

@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.5';
+const VERSION = '0.1.0-rc.6';
 const onePieceEpisodes = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-video-list.html'), 'utf8');
 
 const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
@@ -37,6 +37,8 @@ const animeDetailsWithAliases = `<section style="background: url('https://images
  <a href="https://anidb.net/perl-bin/animedb.pl?show=anime&amp;aid=18100">anidb</a></div>
  </section><div class="video-list"></div>`;
 const episodeHtml = `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/abc-def?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
+const episodePage = number => `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/one-piece-${number}?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
+const paddedEpisodePage = (size, html = episodeHtml) => html + `<!--${'x'.repeat(Math.max(0, size - html.length - 7))}-->`;
 const homeHtml = `<script type="application/ld+json">{"name":"الأنميات المثبتة","name2":"أحدث الحلقات","name3":"آخر الأنميات المضافة"}</script><h2>الأنميات المثبتة</h2>${videoCard('pinned-anime', 'Pinned Anime', 1)}<h3>أحدث الحلقات</h3>${videoCard('latest-anime', 'Latest Anime', 9)}<h3>آخر الأنميات المضافة</h3>${card('added-anime', 'Added Anime')}`;
 const searchPage = `<meta name="csrf-token" content="csrf-redacted"><div data-update-uri="/livewire-a1b2c3/update"><div wire:name="search" wire:snapshot="{&quot;data&quot;:{&quot;query&quot;:&quot;&quot;}}"></div></div>`;
 const searchResponse = html => JSON.stringify({ components: [{ effects: { html } }] });
@@ -73,7 +75,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.5 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.6 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -331,6 +333,69 @@ test('late episode selection reaches streams with its unchanged source identity'
   const result = await plugin.getStreams({ id });
   assert.equal(result.options.length, 1);
   assert.equal(JSON.parse(result.options[0].token).episodeId, id);
+});
+test('getStreams requests the bounded large-response limit for both small and large episode pages', async () => {
+  const smallUrl = 'https://anime3rb.com/episode/one-piece/1';
+  const largeUrl = 'https://anime3rb.com/episode/one-piece/1180';
+  const largeHtml = paddedEpisodePage(1_300_000, episodePage(1180));
+  assert(Buffer.byteLength(largeHtml) > 1_048_576 && Buffer.byteLength(largeHtml) < 4_000_000);
+  const { plugin, calls } = loadPlugin({ [smallUrl]: episodePage(1), [largeUrl]: largeHtml });
+  const small = await plugin.getStreams({ id: 'episode:one-piece:1' });
+  const large = await plugin.getStreams({ id: 'episode:one-piece:1180' });
+  assert.equal(small.options.length, 1);
+  assert.equal(large.options.length, 1);
+  assert.deepEqual(Array.from(calls, call => call.init.maxResponseBytes), [4_000_000, 4_000_000]);
+  assert.equal(JSON.parse(large.options[0].token).episodeId, 'episode:one-piece:1180');
+});
+test('legacy one-megabyte truncation is rejected even when the player URL is present in the prefix', async () => {
+  const full = paddedEpisodePage(1_300_000, episodePage(1180));
+  const oldLimitPrefix = Buffer.from(full).subarray(0, 1_048_576).toString('utf8');
+  assert.match(oldLimitPrefix, /video\.vid3rb\.com/);
+  assert.match(oldLimitPrefix, /player\/one-piece-1180/);
+  const route = oldLimitPrefix + '\n...[truncated]';
+  const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/episode/one-piece/1180': route });
+  await assert.rejects(plugin.getStreams({ id: 'episode:one-piece:1180' }), /ANIME3RB_STREAMS_BODY_TRUNCATED/);
+  assert.equal(calls[0].init.maxResponseBytes, 4_000_000);
+});
+test('episode pages without a player or with a malformed player remain rejected', async () => {
+  const noPlayer = loadPlugin({ 'https://anime3rb.com/episode/one-piece/1': '<html><body>episode</body></html>' });
+  await assert.rejects(noPlayer.plugin.getStreams({ id: 'episode:one-piece:1' }), /ANIME3RB_PLAYER_URL_MISSING/);
+  const invalidHtml = episodePage(1).replace('video.vid3rb.com', 'untrusted.example');
+  const invalid = loadPlugin({ 'https://anime3rb.com/episode/one-piece/1': invalidHtml });
+  await assert.rejects(invalid.plugin.getStreams({ id: 'episode:one-piece:1' }), /ANIME3RB_PLAYER_URL_MISSING/);
+});
+test('One Piece episode 1, 511, 512, 1000 and 1180 retain their own page and player identity', async () => {
+  const numbers = [1, 511, 512, 1000, 1180];
+  const routes = Object.fromEntries(numbers.map(n => [`https://anime3rb.com/episode/one-piece/${n}`, episodePage(n)]));
+  const { plugin, calls } = loadPlugin(routes);
+  for (const n of numbers) {
+    const id = `episode:one-piece:${n}`;
+    const result = await plugin.getStreams({ id });
+    const token = JSON.parse(result.options[0].token);
+    assert.equal(result.options.length, 1);
+    assert.equal(token.id, id);
+    assert.equal(token.episodeId, id);
+    assert.equal(token.page, `https://anime3rb.com/episode/one-piece/${n}`);
+    assert.match(token.player, new RegExp(`player/one-piece-${n}\\?`));
+  }
+  assert.deepEqual(Array.from(calls, call => call.url), numbers.map(n => `https://anime3rb.com/episode/one-piece/${n}`));
+});
+test('getStreams option creation and resolveStreamOption media extraction are separate successful stages', async () => {
+  let extractionRequest;
+  const id = 'episode:one-piece:1180';
+  const routes = { 'https://anime3rb.com/episode/one-piece/1180': episodePage(1180) };
+  const { plugin } = loadPlugin(routes, async raw => {
+    extractionRequest = JSON.parse(raw);
+    return JSON.stringify({ streams: [{ url: 'https://cdn.example/one-piece-1180.mp4', type: 'mp4', quality: '1080p' }] });
+  });
+  const options = await plugin.getStreams({ id });
+  assert.equal(options.options.length, 1);
+  const resolved = await plugin.resolveStreamOption({ id, token: options.options[0].token });
+  assert.equal(extractionRequest.scopeId, 'anime3rb');
+  assert.equal(extractionRequest.referrer, 'https://anime3rb.com/episode/one-piece/1180');
+  assert.equal(resolved.streams.length, 1);
+  assert.equal(resolved.streams[0].type, 'mp4');
+  assert.equal(resolved.streams[0].quality, '1080p');
 });
 test('detail parsing extracts scoped multilingual aliases and external IDs without changing the display title', async () => {
   const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/titles/kuroshitsuji-kishuku-gakkou-hen': animeDetailsWithAliases });

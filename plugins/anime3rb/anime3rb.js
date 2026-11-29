@@ -49,6 +49,16 @@
     { value: "release_date", label: "تاريخ الإصدار" }, { value: "rate", label: "التقييم" }
   ];
   var SORT_DIR = [{ value: "desc", label: "تنازلي" }, { value: "asc", label: "تصاعدي" }];
+  var STATUSES = [
+    { value: "finished", label: "منتهي" }, { value: "running", label: "قيد البث" },
+    { value: "upcomming", label: "قادم" }
+  ];
+  var AGE_RATINGS = [
+    { value: "g-all-ages", label: "للجميع G" }, { value: "pg-children", label: "للأطفال PG" },
+    { value: "pg-13-teens-13-or-older", label: "للمراهقين من ١٣ عام PG-13" },
+    { value: "r-17-violence-profanity", label: "عنف وألفاظ خارجة R-17+" },
+    { value: "r-mild-nudity", label: "عري خفيف R+" }, { value: "none", label: "-" }
+  ];
 
   function fail(code) { throw new Error(code); }
   function text(value) { return value == null ? "" : String(value).replace(/\s+/g, " ").trim(); }
@@ -289,12 +299,15 @@
     if (page > 1) params.push("page=" + page);
     filters = filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
     Object.keys(filters).forEach(function (key) {
-      if (["genre", "sort_by", "sort_dir"].indexOf(key) < 0) fail("ANIME3RB_INVALID_FILTER");
+      if (["genre", "sort_by", "sort_dir", "status", "age"].indexOf(key) < 0) fail("ANIME3RB_INVALID_FILTER");
       var value = text(filters[key]);
       if (key === "genre" && !GENRES.some(function (entry) { return entry[0] === value; })) fail("ANIME3RB_INVALID_FILTER");
       if (key === "sort_by" && ["addition_date", "name", "release_date", "rate"].indexOf(value) < 0) fail("ANIME3RB_INVALID_FILTER");
       if (key === "sort_dir" && ["asc", "desc"].indexOf(value) < 0) fail("ANIME3RB_INVALID_FILTER");
-      params.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+      if (key === "status" && !STATUSES.some(function (option) { return option.value === value; })) fail("ANIME3RB_INVALID_FILTER");
+      if (key === "age" && !AGE_RATINGS.some(function (option) { return option.value === value; })) fail("ANIME3RB_INVALID_FILTER");
+      var queryKey = key === "status" || key === "age" ? key + "[]" : key;
+      params.push(encodeURIComponent(queryKey) + "=" + encodeURIComponent(value));
     });
     if (query) params.push("q=" + encodeURIComponent(query));
     return BASE + path + (params.length ? "?" + params.join("&") : "");
@@ -339,7 +352,9 @@
     if (config.filters === "discover") return { catalogId: id, filters: [
       { key: "genre", kind: "select", label: "التصنيف", required: false, options: GENRES.map(function (entry) { return { value: entry[0], label: entry[1] }; }), discoverPresentation: { role: "genre", priority: 10 } },
       { key: "sort_by", kind: "select", label: "الترتيب", required: false, options: SORT_BY, discoverPresentation: { priority: 20 } },
-      { key: "sort_dir", kind: "select", label: "اتجاه الترتيب", required: false, options: SORT_DIR, discoverPresentation: { priority: 30 } }
+      { key: "sort_dir", kind: "select", label: "اتجاه الترتيب", required: false, options: SORT_DIR, discoverPresentation: { priority: 30 } },
+      { key: "status", kind: "select", label: "حالة العرض", required: false, options: STATUSES, discoverPresentation: { priority: 40 } },
+      { key: "age", kind: "select", label: "التصنيف العمري", required: false, options: AGE_RATINGS, discoverPresentation: { priority: 50 } }
     ] };
     if (config.filters === "browse" || config.filters === "sort") return { catalogId: id, filters: [
       { key: "sort_by", kind: "select", label: "الترتيب", required: false, options: SORT_BY },

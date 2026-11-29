@@ -78,7 +78,7 @@ test('rc.2 manifest declares compatible types, home/catalog contracts and discov
     assert.equal(catalog.discoverType, type);
     assert.equal(catalog.discoverCategory.label, 'أنمي عرب');
     assert(catalog.capabilities.includes('browse') && catalog.capabilities.includes('pagination'));
-    assert.deepEqual(catalog.filters.map(row => row.key), ['genre', 'sort_by', 'sort_dir']);
+    assert.deepEqual(catalog.filters.map(row => row.key), ['genre', 'sort_by', 'sort_dir', 'status', 'age']);
     assert.equal(catalog.filters[0].discoverPresentation.role, 'genre');
   }
   assert(scraper.catalogs.every(row => ['movie', 'series'].includes(row.type)));
@@ -131,16 +131,19 @@ test('rejects unknown genre, sort and cursor values', async () => {
   await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { unsafe: 'x' } }), /ANIME3RB_INVALID_FILTER/);
   await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { genre: 'not-real' } }), /ANIME3RB_INVALID_FILTER/);
   await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { sort_by: 'random' } }), /ANIME3RB_INVALID_FILTER/);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'discover-series', type: 'series', filters: { status: 'unknown' } }), /ANIME3RB_INVALID_FILTER/);
   await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', cursor: '../2' }), /ANIME3RB_INVALID_CURSOR/);
 });
 test('discover exposes the real genre list and sort controls; browse exposes only sorting', async () => {
   const { plugin } = loadPlugin();
   const discover = await plugin.getCatalogFilters({ catalogId: 'discover-series' });
-  assert.deepEqual(Array.from(discover.filters, f => f.key), ['genre', 'sort_by', 'sort_dir']);
+  assert.deepEqual(Array.from(discover.filters, f => f.key), ['genre', 'sort_by', 'sort_dir', 'status', 'age']);
   const genres = discover.filters[0].options;
   assert(genres.length >= 70);
   assert(genres.some(row => row.value === 'action' && row.label === 'أكشن'));
   assert(genres.some(row => row.value === 'comedy' && row.label === 'كوميدي'));
+  assert.deepEqual(Array.from(discover.filters[3].options, row => row.value), ['finished', 'running', 'upcomming']);
+  assert.deepEqual(Array.from(discover.filters[4].options, row => row.value), ['g-all-ages', 'pg-children', 'pg-13-teens-13-or-older', 'r-17-violence-profanity', 'r-mild-nudity', 'none']);
   assert.deepEqual(Array.from((await plugin.getCatalogFilters({ catalogId: 'tv' })).filters, f => f.key), ['sort_by', 'sort_dir']);
   assert.equal((await plugin.getCatalogFilters({ catalogId: 'pinned' })).filters.length, 0);
 });
@@ -150,6 +153,8 @@ test('genre, type, sort and page merge into the real Anime3rb URL parameters', (
     'https://anime3rb.com/titles/list/tv?page=2&genre=action&sort_by=rate&sort_dir=desc');
   assert.equal(t.queryUrl('/titles/list/movie', 1, { genre: 'comedy', sort_by: 'name', sort_dir: 'asc' }),
     'https://anime3rb.com/titles/list/movie?genre=comedy&sort_by=name&sort_dir=asc');
+  assert.equal(t.queryUrl('/titles/list/tv', 2, { genre: 'action', status: 'finished', age: 'g-all-ages', sort_by: 'rate', sort_dir: 'desc' }),
+    'https://anime3rb.com/titles/list/tv?page=2&genre=action&status%5B%5D=finished&age%5B%5D=g-all-ages&sort_by=rate&sort_dir=desc');
 });
 test('choosing a genre changes the request and maps results in the selected catalog type', async () => {
   const actionUrl = 'https://anime3rb.com/titles/list/tv?genre=action';
@@ -161,14 +166,15 @@ test('choosing a genre changes the request and maps results in the selected cata
   assert.notEqual(action.items[0].nativeId, comedy.items[0].nativeId);
 });
 test('pagination continues from page 2 without dropping selected filters or duplicating identifiers', async () => {
-  const p1 = 'https://anime3rb.com/titles/list/movie?genre=action&sort_by=rate&sort_dir=desc';
-  const p2 = 'https://anime3rb.com/titles/list/movie?page=2&genre=action&sort_by=rate&sort_dir=desc';
+  const p1 = 'https://anime3rb.com/titles/list/movie?genre=action&status%5B%5D=finished&age%5B%5D=g-all-ages&sort_by=rate&sort_dir=desc';
+  const p2 = 'https://anime3rb.com/titles/list/movie?page=2&genre=action&status%5B%5D=finished&age%5B%5D=g-all-ages&sort_by=rate&sort_dir=desc';
   const { plugin, calls } = loadPlugin({
     [p1]: catalogHtml([card('movie-one', 'Movie One', 'movie')]),
     [p2]: catalogHtml([card('movie-two', 'Movie Two', 'movie')], false)
   });
-  const first = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', filters: { genre: 'action', sort_by: 'rate', sort_dir: 'desc' } });
-  const second = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', cursor: first.page.nextCursor, filters: { genre: 'action', sort_by: 'rate', sort_dir: 'desc' } });
+  const filters = { genre: 'action', status: 'finished', age: 'g-all-ages', sort_by: 'rate', sort_dir: 'desc' };
+  const first = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', filters });
+  const second = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', cursor: first.page.nextCursor, filters });
   assert.equal(first.page.nextCursor, '2');
   assert.deepEqual([first.items[0].nativeId, second.items[0].nativeId], ['movie:movie-one', 'movie:movie-two']);
   assert.equal(calls.length, 2);

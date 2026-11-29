@@ -1,6 +1,6 @@
 {
   "name": "Anime3rb",
-  "version": "0.1.0-rc.7",
+  "version": "0.1.0-rc.8",
   "description": "مصدر Anime3rb للأنمي المترجم مع تصفح الأفلام والمسلسلات والفلاتر والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "anime3rb",
       "name": "Anime3rb",
       "description": "أنمي مترجم: مسلسلات وأفلام وOVA وONA وحلقات خاصة.",
-      "version": "0.1.0-rc.7",
+      "version": "0.1.0-rc.8",
       "filename": "anime3rb.js",
       "supportedTypes": ["movie", "tv"],
       "enabled": true,

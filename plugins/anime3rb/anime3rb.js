@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.7";
+  var PLUGIN_VERSION = "0.1.0-rc.8";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -65,6 +65,11 @@
   function fail(code) { throw new Error(code); }
   function text(value) { return value == null ? "" : String(value).replace(/\s+/g, " ").trim(); }
   function bounded(value, max) { var out = text(value); return out && out.length <= max ? out : ""; }
+  function episodeTitle(value) {
+    if (typeof value !== "string") return "";
+    var title = bounded(cleanHtml(value), 300);
+    return /^\[(?:object|array)\s*\]$/i.test(title) ? "" : title;
+  }
   function decodeEntities(value) {
     var named = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
     return String(value || "").replace(/&#(x?[0-9a-f]+);|&([a-z]+);/gi, function (raw, number, name) {
@@ -403,13 +408,15 @@
     });
   }
   function pathOfAnime3rb(value) {
-    var url = siteUrl(value);
-    if (!url) return "";
-    try {
-      var parsed = new URL(url);
-      if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "anime3rb.com" || parsed.username || parsed.password) return "";
-      return parsed.pathname;
-    } catch (_) { return ""; }
+    var url = decodeEntities(String(value || "")).replace(/\\\//g, "/").trim();
+    if (/^\/\//.test(url)) url = "https:" + url;
+    var match = /^https:\/\/([^\/?#]+)(\/[^?#]*)?(?:\?[^#]*)?(?:#.*)?$/i.exec(url);
+    if (!match || !/^(?:anime3rb\.com|anime3rb\.com:443)$/i.test(match[1])) return "";
+    var path = match[2] || "/";
+    // Site work and episode identifiers use unescaped path characters. Reject encoded
+    // separators, traversal aliases, backslashes, and whitespace instead of normalizing them.
+    if (/[\\%\s\u0000-\u001f\u007f]/.test(path)) return "";
+    return path;
   }
   function jsonLdSeriesMatches(value, slug) {
     if (!value || typeof value !== "object" || !hasJsonLdType(value, ["TVSeries", "CreativeWorkSeries"])) return false;
@@ -452,7 +459,7 @@
       rows.push({
         pluginId: PLUGIN_ID, nativeId: id, season: 1,
         episode: /^[0-9]+(?:\.[0-9]+)?$/.test(number) ? Number(number) : undefined,
-        title: bounded(episode.name, 300) || ("الحلقة " + number)
+        title: episodeTitle(episode.name)
       });
     });
     rows.sort(function (a, b) { return (a.episode == null ? 999999 : a.episode) - (b.episode == null ? 999999 : b.episode); });
@@ -463,15 +470,29 @@
     if (!expectedSlug || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(expectedSlug)) return htmlRows;
     var structured = jsonLdEpisodeRows(html, expectedSlug);
     if (!structured || !structured.rows.length) return htmlRows;
+    // Partial structured data may enrich neither names nor identities: keep the known-good
+    // HTML list intact until the entire JSON-LD episode list validates.
+    if (!structured.complete) return htmlRows;
     var htmlById = Object.create(null), jsonById = Object.create(null);
     htmlRows.forEach(function (row) { htmlById[row.nativeId] = row; });
     structured.rows.forEach(function (row) { jsonById[row.nativeId] = row; });
     var htmlIsSubset = htmlRows.every(function (row) { return !!jsonById[row.nativeId]; });
-    var useStructured = structured.complete && (htmlRows.length === 0 || htmlIsSubset);
+    var useStructured = htmlRows.length === 0 || htmlIsSubset;
     var base = useStructured ? structured.rows : htmlRows;
     return base.map(function (row) {
       var htmlRow = htmlById[row.nativeId], jsonRow = jsonById[row.nativeId];
       var merged = Object.assign({}, htmlRow || {}, row, jsonRow || {});
+      var number = String(row.nativeId).slice(("episode:" + expectedSlug + ":").length);
+      var htmlTitle = bounded(htmlRow && htmlRow.title, 300);
+      var jsonTitle = bounded(jsonRow && jsonRow.title, 300);
+      var isGenericTitle = function (title) {
+        var normalized = text(title).toLowerCase();
+        var id = text(number).toLowerCase();
+        return normalized === "الحلقة " + id || normalized === "episode " + id;
+      };
+      if (jsonTitle && (!isGenericTitle(jsonTitle) || !htmlTitle || isGenericTitle(htmlTitle))) merged.title = jsonTitle;
+      else if (htmlTitle) merged.title = htmlTitle;
+      else merged.title = "الحلقة " + number;
       if (htmlRow && htmlRow.thumbnail) merged.thumbnail = htmlRow.thumbnail;
       return merged;
     });

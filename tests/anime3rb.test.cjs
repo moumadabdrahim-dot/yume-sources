@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.7';
+const VERSION = '0.1.0-rc.8';
 const onePieceEpisodes = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-video-list.html'), 'utf8');
 const onePieceSeriesJsonLd = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-series.json'), 'utf8');
 
@@ -63,10 +63,10 @@ function response(body, { status = 200, headers = {} } = {}) {
   const normalized = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
   return { ok: status >= 200 && status < 300, status, headers: { get: name => normalized[name.toLowerCase()] || null }, text: async () => body };
 }
-function loadPlugin(routes = {}, extract = null) {
+function loadPlugin(routes = {}, extract = null, options = {}) {
   const calls = [];
   const context = {
-    module: { exports: {} }, console, URL, JSON, encodeURIComponent, decodeURIComponent,
+    module: { exports: {} }, console, JSON, encodeURIComponent, decodeURIComponent,
     __YUME_ANIME3RB_TESTING__: true,
     fetch: async (url, init = {}) => {
       calls.push({ url: String(url), init });
@@ -77,6 +77,7 @@ function loadPlugin(routes = {}, extract = null) {
     },
     __yume_extract_v1: extract || (async () => JSON.stringify({ streams: [] }))
   };
+  if (options.url !== false) context.URL = URL;
   context.globalThis = context;
   vm.runInNewContext(source, context, { filename: pluginPath });
   return { plugin: context.module.exports, calls };
@@ -91,7 +92,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.7 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.8 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -327,6 +328,21 @@ test('complete One Piece JSON-LD fills missing HTML episodes and keeps source id
   assert.match(result.episodes.at(-1).title, /الحلقة 1180/);
   assert.equal(new Set(Array.from(result.episodes, row => row.nativeId)).size, 1180);
 });
+test('One Piece JSON-LD returns the same 1180 real episodes with and without the QuickJS URL global', async () => {
+  const htmlRows = onePieceEpisodes.match(/<a\b[\s\S]*?<\/a>/gi).slice(0, 511).join('');
+  const html = `<script type="application/ld+json">${onePieceSeriesJsonLd}</script>${detailHtml('مسلسل تلفزيوني', []).replace('<div class="video-list"></div>', `<div class="video-list">${htmlRows}</div>`).replace(/demo-anime/g, 'one-piece')}`;
+  const route = { 'https://anime3rb.com/titles/one-piece': html };
+  const withUrl = await loadPlugin(route).plugin.getDetails({ id: 'series:one-piece' });
+  const withoutUrl = await loadPlugin(route, null, { url: false }).plugin.getDetails({ id: 'series:one-piece' });
+  const summarize = value => JSON.parse(JSON.stringify(value.episodes));
+  assert.equal(withUrl.episodes.length, 1180);
+  assert.equal(withoutUrl.episodes.length, 1180);
+  assert.deepEqual(summarize(withoutUrl), summarize(withUrl));
+  assert.equal(withoutUrl.episodes[511].nativeId, 'episode:one-piece:512');
+  assert.equal(withoutUrl.episodes[999].nativeId, 'episode:one-piece:1000');
+  assert.equal(withoutUrl.episodes[1179].nativeId, 'episode:one-piece:1180');
+  assert.equal(withoutUrl.episodes[0].thumbnail, 'https://images.anime3rb.com/fixture.jpg');
+});
 test('short series combine matching HTML and JSON-LD while preserving decimal and special episode IDs', async () => {
   const numbers = ['1', '12.5', 'ova'];
   const html = structuredDetailHtml('short-series', numbers, numbers);
@@ -371,6 +387,64 @@ test('JSON-LD rejects foreign or mismatched episode links and duplicate identiti
     const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': html }).plugin.getDetails({ id: 'series:demo-anime' });
     assert.deepEqual(Array.from(result.episodes, row => row.nativeId), [1, 2].map(n => `episode:demo-anime:${n}`));
   }
+});
+test('JSON-LD URL validation rejects unsafe authorities and path aliases while accepting #title URLs', () => {
+  const unsafe = [
+    'http://anime3rb.com/episode/demo-anime/1',
+    'https://anime3rb.com.evil.example/episode/demo-anime/1',
+    'https://user:pass@anime3rb.com/episode/demo-anime/1',
+    'https://anime3rb.com:8443/episode/demo-anime/1',
+    'https://anime3rb.com/episode/demo-anime/%2e%2e/1',
+    'https://evil.example/episode/demo-anime/1'
+  ];
+  for (const url of unsafe) {
+    const html = structuredDetailHtml('demo-anime', [1], [1], rows => { rows[0].url = url; });
+    const rows = loadPlugin().plugin.__test.episodeRows(html, 'demo-anime');
+    assert.equal(rows.length, 1, url);
+    assert.equal(rows[0].title, 'الحلقة 1', url);
+  }
+  const good = structuredDetailHtml('demo-anime', [], [1], rows => {
+    rows[0].url = 'https://ANIME3RB.COM:443/episode/demo-anime/1#title';
+  });
+  assert.equal(loadPlugin().plugin.__test.episodeRows(good, 'demo-anime')[0].title, 'JSON episode 1');
+});
+test('blank or invalid JSON-LD names preserve detailed HTML names and useful differing JSON names win', () => {
+  const htmlWithDetail = detailHtml('مسلسل تلفزيوني', [1, 2]).replace('الحلقة 1', 'عنوان HTML المفصل للحلقة الأولى');
+  const blankName = structuredDetailHtml('demo-anime', [1, 2], [1, 2], rows => {
+    rows[0].name = '';
+    rows[1].name = 'اسم JSON مفيد ومختلف عن HTML';
+  }).replace(/<div class="video-list">[\s\S]*?<\/div>/, htmlWithDetail.match(/<div class="video-list">[\s\S]*?<\/div>/)[0]);
+  const result = loadPlugin().plugin.__test.episodeRows(blankName, 'demo-anime');
+  assert.equal(result[0].title, 'عنوان HTML المفصل للحلقة الأولى');
+  assert.equal(result[1].title, 'اسم JSON مفيد ومختلف عن HTML');
+
+  const invalidName = structuredDetailHtml('demo-anime', [1], [1], rows => { rows[0].name = 'x'.repeat(301); })
+    .replace(/<div class="video-list">[\s\S]*?<\/div>/, htmlWithDetail.match(/<div class="video-list">[\s\S]*?<\/div>/)[0]);
+  assert.equal(loadPlugin().plugin.__test.episodeRows(invalidName, 'demo-anime')[0].title, 'عنوان HTML المفصل للحلقة الأولى');
+
+  const nonStringName = structuredDetailHtml('demo-anime', [1], [1], rows => { rows[0].name = { title: 'not a schema name' }; })
+    .replace(/<div class="video-list">[\s\S]*?<\/div>/, htmlWithDetail.match(/<div class="video-list">[\s\S]*?<\/div>/)[0]);
+  assert.equal(loadPlugin().plugin.__test.episodeRows(nonStringName, 'demo-anime')[0].title, 'عنوان HTML المفصل للحلقة الأولى');
+
+  const genericName = structuredDetailHtml('demo-anime', [1], [1], rows => { rows[0].name = 'Episode 1'; })
+    .replace(/<div class="video-list">[\s\S]*?<\/div>/, htmlWithDetail.match(/<div class="video-list">[\s\S]*?<\/div>/)[0]);
+  assert.equal(loadPlugin().plugin.__test.episodeRows(genericName, 'demo-anime')[0].title, 'عنوان HTML المفصل للحلقة الأولى');
+});
+test('incomplete JSON-LD cannot overwrite otherwise valid HTML episode names', () => {
+  const source = structuredDetailHtml('demo-anime', [1, 2], [1, 2, 3], rows => {
+    rows[0].name = 'Untrusted partial title';
+    rows[2].url = 'https://evil.example/episode/demo-anime/3';
+  });
+  const htmlList = detailHtml('مسلسل تلفزيوني', [1, 2]).replace('الحلقة 1', 'عنوان HTML الموثوق');
+  const html = source.replace(/<div class="video-list">[\s\S]*?<\/div>/, htmlList.match(/<div class="video-list">[\s\S]*?<\/div>/)[0]);
+  const rows = loadPlugin().plugin.__test.episodeRows(html, 'demo-anime');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].title, 'عنوان HTML الموثوق');
+});
+test('episodes without either source title receive a stable generic title', () => {
+  const html = structuredDetailHtml('demo-anime', [12], [12], rows => { rows[0].name = ''; })
+    .replace('<span>الحلقة 12</span>', '<span></span>');
+  assert.equal(loadPlugin().plugin.__test.episodeRows(html, 'demo-anime')[0].title, 'الحلقة 12');
 });
 test('complete JSON-LD with extra valid episodes wins over shorter HTML but never fabricates an episode', async () => {
   const html = structuredDetailHtml('demo-anime', [1, 3], [1, 2, 3]);

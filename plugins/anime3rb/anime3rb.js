@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.2";
+  var PLUGIN_VERSION = "0.1.0-rc.3";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";

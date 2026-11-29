@@ -1,6 +1,6 @@
 {
   "name": "Anime3rb",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.3",
   "description": "مصدر Anime3rb للأنمي المترجم مع تصفح الأفلام والمسلسلات والفلاتر والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "anime3rb",
       "name": "Anime3rb",
       "description": "أنمي مترجم: مسلسلات وأفلام وOVA وONA وحلقات خاصة.",
-      "version": "0.1.0-rc.2",
+      "version": "0.1.0-rc.3",
       "filename": "anime3rb.js",
       "supportedTypes": ["movie", "tv"],
       "enabled": true,
@@ -29,8 +29,8 @@
         {"id":"ona","type":"series","title":"أنميات ONA","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
         {"id":"special","type":"series","title":"حلقات الأنمي الخاصة","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}},
         {"id":"tv-special","type":"series","title":"حلقات خاصة تلفزيونية","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}},
-        {"id":"discover-movies","type":"movie","title":"استكشاف أفلام الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}},{"key":"status","kind":"select","label":"حالة العرض","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":40}},{"key":"age","kind":"select","label":"التصنيف العمري","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":50}}],"discoverType":"movie","discoverCategory":{"id":"anime3rb","label":"أنمي عرب"},"homeFallback":false,"presentation":{"posterShape":"portrait"}},
-        {"id":"discover-series","type":"series","title":"استكشاف مسلسلات الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}},{"key":"status","kind":"select","label":"حالة العرض","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":40}},{"key":"age","kind":"select","label":"التصنيف العمري","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":50}}],"discoverType":"series","discoverCategory":{"id":"anime3rb","label":"أنمي عرب"},"homeFallback":false,"presentation":{"posterShape":"portrait"}}
+        {"id":"discover-movies","type":"movie","title":"استكشاف أفلام الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}},{"key":"status","kind":"select","label":"حالة العرض","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":40}},{"key":"age","kind":"select","label":"التصنيف العمري","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":50}}],"discoverType":"movie","homeFallback":false,"presentation":{"posterShape":"portrait"}},
+        {"id":"discover-series","type":"series","title":"استكشاف مسلسلات الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}},{"key":"status","kind":"select","label":"حالة العرض","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":40}},{"key":"age","kind":"select","label":"التصنيف العمري","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":50}}],"discoverType":"series","homeFallback":false,"presentation":{"posterShape":"portrait"}}
       ],
       "searchGroups": [
         {"id":"series","title":"مسلسلات Anime3rb","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"portrait"}},

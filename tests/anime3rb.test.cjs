@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.2';
+const VERSION = '0.1.0-rc.3';
 
 const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
 <div class="title-card"><a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full">
@@ -62,7 +62,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.2 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.3 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -76,7 +76,7 @@ test('rc.2 manifest declares compatible types, home/catalog contracts and discov
     const catalog = scraper.catalogs.find(row => row.id === id);
     assert.equal(catalog.type, type);
     assert.equal(catalog.discoverType, type);
-    assert.equal(catalog.discoverCategory.label, 'أنمي عرب');
+    assert.equal(Object.prototype.hasOwnProperty.call(catalog, 'discoverCategory'), false);
     assert(catalog.capabilities.includes('browse') && catalog.capabilities.includes('pagination'));
     assert.deepEqual(catalog.filters.map(row => row.key), ['genre', 'sort_by', 'sort_dir', 'status', 'age']);
     assert.equal(catalog.filters[0].discoverPresentation.role, 'genre');
@@ -134,14 +134,18 @@ test('rejects unknown genre, sort and cursor values', async () => {
   await assert.rejects(plugin.getCatalog({ catalogId: 'discover-series', type: 'series', filters: { status: 'unknown' } }), /ANIME3RB_INVALID_FILTER/);
   await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', cursor: '../2' }), /ANIME3RB_INVALID_CURSOR/);
 });
-test('discover exposes the real genre list and sort controls; browse exposes only sorting', async () => {
+test('discover exposes five unscoped filters with all options; browse exposes only sorting', async () => {
   const { plugin } = loadPlugin();
   const discover = await plugin.getCatalogFilters({ catalogId: 'discover-series' });
   assert.deepEqual(Array.from(discover.filters, f => f.key), ['genre', 'sort_by', 'sort_dir', 'status', 'age']);
+  assert.deepEqual(Array.from(discover.filters, f => f.label), ['التصنيف', 'الترتيب', 'اتجاه الترتيب', 'حالة العرض', 'التصنيف العمري']);
+  assert(discover.filters.every(f => !f.label.includes('أنمي عرب')));
   const genres = discover.filters[0].options;
-  assert(genres.length >= 70);
+  assert.equal(genres.length, 77);
   assert(genres.some(row => row.value === 'action' && row.label === 'أكشن'));
   assert(genres.some(row => row.value === 'comedy' && row.label === 'كوميدي'));
+  assert.deepEqual(Array.from(discover.filters[1].options, row => row.value), ['addition_date', 'name', 'release_date', 'rate']);
+  assert.deepEqual(Array.from(discover.filters[2].options, row => row.value), ['desc', 'asc']);
   assert.deepEqual(Array.from(discover.filters[3].options, row => row.value), ['finished', 'running', 'upcomming']);
   assert.deepEqual(Array.from(discover.filters[4].options, row => row.value), ['g-all-ages', 'pg-children', 'pg-13-teens-13-or-older', 'r-17-violence-profanity', 'r-mild-nudity', 'none']);
   assert.deepEqual(Array.from((await plugin.getCatalogFilters({ catalogId: 'tv' })).filters, f => f.key), ['sort_by', 'sort_dir']);

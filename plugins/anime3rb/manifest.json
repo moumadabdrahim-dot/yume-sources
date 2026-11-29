@@ -1,7 +1,7 @@
 {
   "name": "Anime3rb",
-  "version": "0.1.0-rc.1",
-  "description": "مصدر Anime3rb للأنمي المترجم مع الكتالوجات والحلقات والجودات المتعددة.",
+  "version": "0.1.0-rc.2",
+  "description": "مصدر Anime3rb للأنمي المترجم مع تصفح الأفلام والمسلسلات والفلاتر والحلقات.",
   "apiVersion": 2,
   "scrapers": [
     {
@@ -9,9 +9,9 @@
       "pluginId": "anime3rb",
       "name": "Anime3rb",
       "description": "أنمي مترجم: مسلسلات وأفلام وOVA وONA وحلقات خاصة.",
-      "version": "0.1.0-rc.1",
+      "version": "0.1.0-rc.2",
       "filename": "anime3rb.js",
-      "supportedTypes": ["anime"],
+      "supportedTypes": ["movie", "tv"],
       "enabled": true,
       "autoInstall": false,
       "hasSettings": false,
@@ -19,19 +19,22 @@
       "apiVersion": 2,
       "capabilities": ["home", "search", "details", "streams"],
       "catalogs": [
-        {"id":"pinned","type":"anime","title":"الأنميات المثبتة","capabilities":["home","browse"],"filters":[],"homeOrder":10,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"latest-episodes","type":"anime","title":"أحدث الحلقات","capabilities":["home","browse"],"filters":[],"homeOrder":20,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"latest-added","type":"anime","title":"آخر الأنميات المضافة","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":30,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"tv","type":"anime","title":"مسلسلات الأنمي","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"الاتجاه","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"movie","type":"anime","title":"أفلام الأنمي","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"ova","type":"anime","title":"أنميات OVA","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"ona","type":"anime","title":"أنميات ONA","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"special","type":"anime","title":"حلقات الأنمي الخاصة","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}},
-        {"id":"tv-special","type":"anime","title":"حلقات خاصة تلفزيونية","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}}
+        {"id":"pinned","type":"series","title":"الأنميات المثبتة","capabilities":["home","browse"],"filters":[],"homeOrder":10,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"latest-episodes","type":"series","title":"أحدث الحلقات","capabilities":["home","browse"],"filters":[],"homeOrder":20,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"latest-added","type":"series","title":"آخر المسلسلات المضافة","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":30,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"latest-movies","type":"movie","title":"آخر الأفلام المضافة","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":35,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"tv","type":"series","title":"مسلسلات الأنمي","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"movie","type":"movie","title":"أفلام الأنمي","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"ova","type":"series","title":"أنميات OVA","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"ona","type":"series","title":"أنميات ONA","capabilities":["home","browse","pagination"],"filters":[{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"options":[{"value":"addition_date","label":"تاريخ الإضافة"},{"value":"name","label":"الاسم"},{"value":"release_date","label":"تاريخ الإصدار"},{"value":"rate","label":"التقييم"}]},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"options":[{"value":"desc","label":"تنازلي"},{"value":"asc","label":"تصاعدي"}]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"special","type":"series","title":"حلقات الأنمي الخاصة","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}},
+        {"id":"tv-special","type":"series","title":"حلقات خاصة تلفزيونية","capabilities":["browse","pagination"],"filters":[],"homeFallback":false,"presentation":{"posterShape":"portrait"}},
+        {"id":"discover-movies","type":"movie","title":"استكشاف أفلام الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}}],"discoverType":"movie","discoverCategory":{"id":"anime3rb","label":"أنمي عرب"},"homeFallback":false,"presentation":{"posterShape":"portrait"}},
+        {"id":"discover-series","type":"series","title":"استكشاف مسلسلات الأنمي","capabilities":["browse","pagination"],"filters":[{"key":"genre","kind":"select","label":"التصنيف","required":false,"dynamic":true,"options":[],"discoverPresentation":{"role":"genre","priority":10}},{"key":"sort_by","kind":"select","label":"الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":20}},{"key":"sort_dir","kind":"select","label":"اتجاه الترتيب","required":false,"dynamic":true,"options":[],"discoverPresentation":{"priority":30}}],"discoverType":"series","discoverCategory":{"id":"anime3rb","label":"أنمي عرب"},"homeFallback":false,"presentation":{"posterShape":"portrait"}}
       ],
       "searchGroups": [
-        {"id":"series","title":"مسلسلات Anime3rb","types":["anime"],"pagination":true,"displayType":"series","presentation":{"posterShape":"portrait"}},
-        {"id":"movies","title":"أفلام Anime3rb","types":["anime"],"pagination":true,"displayType":"movie","presentation":{"posterShape":"portrait"}}
+        {"id":"series","title":"مسلسلات Anime3rb","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"portrait"}},
+        {"id":"movies","title":"أفلام Anime3rb","types":["movie"],"pagination":false,"displayType":"movie","presentation":{"posterShape":"portrait"}}
       ]
     }
   ]

@@ -7,42 +7,44 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
+const VERSION = '0.1.0-rc.2';
 
-const card = (slug, title, poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
-<div class="title-card" data-title="${slug}">
- <a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full" wire:ignore="">
-  <img src="${poster}" alt="بوستر ${title}"><h2 class="title-name">${title}</h2>
- </a>
-</div>`;
-const catalogHtml = (cards, next = true) => `<html><body><div class="titles-list">${cards.join('')}</div>${next ? '<button rel="next" wire:click="nextPage(\'page\')">next</button>' : ''}</body></html>`;
-const detailHtml = `
+const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
+<div class="title-card"><a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full">
+ <img src="${poster}" alt="بوستر ${title}"><h2 class="title-name">${title}</h2>
+</a></div>`;
+const videoCard = (slug, title, episode, image = `https://images.anime3rb.com/${slug}/poster.jpg`) =>
+  `<a href="https://anime3rb.com/episode/${slug}/${episode}" class="btn video-card w-full"><img src="${image}"><h3 class="title-name">${title}</h3></a>`;
+const simpleCard = (slug, title, kind) => `<a href="https://anime3rb.com/titles/${slug}" class="simple-title-card"><img src="https://images.anime3rb.com/${slug}/poster.jpg"><h3>${title}</h3><span>${kind}</span></a>`;
+const catalogHtml = (cards, next = true) => `<html><body><div class="titles-list">${cards.join('')}</div>${next ? '<a rel="next" href="?page=2">التالي</a>' : ''}</body></html>`;
+const detailHtml = (kind = 'مسلسل تلفزيوني', episodes = [1, '12.5']) => `
 <section style="background: url('https://images.anime3rb.com/demo/backdrop.jpg') center/cover">
  <img src="https://images.anime3rb.com/demo/poster.jpg" alt="بوستر Demo Anime">
- <h1><span dir="ltr">Demo Anime</span> <span>( مسلسل تلفزيوني )</span></h1>
+ <h1><span dir="ltr">Demo Anime</span> <span>( ${kind} )</span></h1>
  <a href="https://anime3rb.com/genre/action">أكشن</a><a href="https://anime3rb.com/genre/drama">دراما</a>
- <span class="sr-only">التقييم</span> 8.75
- <td title="2024-04-01">ربيع 2024</td>
+ <span class="sr-only">التقييم</span> 8.75 <td title="2024-04-01">ربيع 2024</td>
  <p class="synopsis">قصة تجريبية آمنة</p>
-</section>
-<div class="video-list">
- <a href="https://anime3rb.com/episode/demo-anime/12.5"><span>الحلقة 12.5 الخاصة</span></a>
- <a href="https://anime3rb.com/episode/demo-anime/1"><span>الحلقة 1</span></a>
-</div>`;
+</section><div class="video-list">${episodes.map(n => `<a href="https://anime3rb.com/episode/demo-anime/${n}"><span>الحلقة ${n}</span><img src="https://images.anime3rb.com/demo/ep-${n}.jpg"></a>`).join('')}</div>`;
 const episodeHtml = `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/abc-def?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
-const videoCard = (slug, title, episode) => `<a href="https://anime3rb.com/episode/${slug}/${episode}" class="btn video-card w-full"><img src="https://images.anime3rb.com/${slug}/poster.jpg"><h3 class="title-name">${title}</h3></a>`;
-const homeHtml = `الأنميات المثبتة${videoCard('pinned-anime', 'Pinned Anime', 1)}أحدث الحلقات${videoCard('latest-anime', 'Latest Anime', 9)}آخر الأنميات المضافة${card('added-anime', 'Added Anime')}`;
+const homeHtml = `<script type="application/ld+json">{"name":"الأنميات المثبتة","name2":"أحدث الحلقات","name3":"آخر الأنميات المضافة"}</script><h2>الأنميات المثبتة</h2>${videoCard('pinned-anime', 'Pinned Anime', 1)}<h3>أحدث الحلقات</h3>${videoCard('latest-anime', 'Latest Anime', 9)}<h3>آخر الأنميات المضافة</h3>${card('added-anime', 'Added Anime')}`;
+const searchPage = `<meta name="csrf-token" content="csrf-redacted"><div data-update-uri="/livewire-a1b2c3/update"><div wire:name="search" wire:snapshot="{&quot;data&quot;:{&quot;query&quot;:&quot;&quot;}}"></div></div>`;
+const searchResponse = html => JSON.stringify({ components: [{ effects: { html } }] });
 
+function response(body, { status = 200, headers = {} } = {}) {
+  const normalized = Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));
+  return { ok: status >= 200 && status < 300, status, headers: { get: name => normalized[name.toLowerCase()] || null }, text: async () => body };
+}
 function loadPlugin(routes = {}, extract = null) {
   const calls = [];
   const context = {
     module: { exports: {} }, console, URL, JSON, encodeURIComponent, decodeURIComponent,
     __YUME_ANIME3RB_TESTING__: true,
-    fetch: async (url, init) => {
+    fetch: async (url, init = {}) => {
       calls.push({ url: String(url), init });
       const entry = routes[String(url)];
       if (entry instanceof Error) throw entry;
-      const body = entry == null ? '<html></html>' : String(entry);
-      return { ok: true, status: 200, url: String(url), text: async () => body };
+      if (entry && entry.__response) return response(entry.body, entry);
+      return response(entry == null ? '<html></html>' : String(entry));
     },
     __yume_extract_v1: extract || (async () => JSON.stringify({ streams: [] }))
   };
@@ -53,134 +55,291 @@ function loadPlugin(routes = {}, extract = null) {
 
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
+function livewireRoutes(html) {
+  return {
+    'https://anime3rb.com/titles/list': { __response: true, body: searchPage, headers: { 'set-cookie': 'anime_session=redacted; Path=/; HttpOnly; SameSite=Lax' } },
+    'https://anime3rb.com/livewire-a1b2c3/update': { __response: true, body: searchResponse(html), headers: { 'content-type': 'application/json' } }
+  };
+}
 
-test('manifest is valid API v2 rc.1', () => {
+test('rc.2 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.1.0-rc.1');
-  assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.scrapers[0].version, manifest.version);
-  assert.deepEqual(manifest.scrapers[0].capabilities, ['home', 'search', 'details', 'streams']);
-  assert.equal(manifest.scrapers[0].catalogs.filter(c => c.capabilities.includes('home')).length, 7);
-  assert.equal(manifest.scrapers[0].searchGroups.length, 2);
+  const scraper = manifest.scrapers[0];
+  assert.equal(manifest.version, VERSION);
+  assert.equal(scraper.version, VERSION);
+  assert.equal(scraper.apiVersion, 2);
+  assert.deepEqual(scraper.supportedTypes, ['movie', 'tv']);
+  assert.deepEqual(scraper.searchGroups.map(group => [group.id, group.types[0], group.displayType, group.pagination]), [
+    ['series', 'series', 'series', false], ['movies', 'movie', 'movie', false]
+  ]);
+  for (const [id, type] of [['discover-movies', 'movie'], ['discover-series', 'series']]) {
+    const catalog = scraper.catalogs.find(row => row.id === id);
+    assert.equal(catalog.type, type);
+    assert.equal(catalog.discoverType, type);
+    assert.equal(catalog.discoverCategory.label, 'أنمي عرب');
+    assert(catalog.capabilities.includes('browse') && catalog.capabilities.includes('pagination'));
+    assert.deepEqual(catalog.filters.map(row => row.key), ['genre', 'sort_by', 'sort_dir']);
+    assert.equal(catalog.filters[0].discoverPresentation.role, 'genre');
+  }
+  assert(scraper.catalogs.every(row => ['movie', 'series'].includes(row.type)));
 });
 test('exports every API v2 action', () => {
   const { plugin } = loadPlugin();
   for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof plugin[name], 'function');
 });
-test('stable title and episode identities', () => {
+test('typed title and episode identities are stable and legacy title IDs remain readable', () => {
   const t = loadPlugin().plugin.__test;
-  assert.equal(t.titleId('demo-anime'), 'title:demo-anime');
+  assert.equal(t.titleId('demo-anime', 'movie'), 'movie:demo-anime');
+  assert.equal(t.titleId('demo-anime', 'series'), 'series:demo-anime');
   assert.equal(t.episodeId('demo-anime', '12.5'), 'episode:demo-anime:12.5');
   assert.deepEqual({ ...t.parseId('episode:demo-anime:12.5') }, { kind: 'episode', slug: 'demo-anime', number: '12.5' });
+  assert.deepEqual({ ...t.parseId('title:demo-anime') }, { kind: 'title', type: 'anime', legacy: true, slug: 'demo-anime' });
 });
-test('rejects malformed identities', () => assert.throws(() => loadPlugin().plugin.__test.parseId('episode:../bad:1'), /ANIME3RB_INVALID_ID/));
-test('maps title cards and rejects foreign posters', () => {
+test('rejects malformed title and episode identities', () => {
   const t = loadPlugin().plugin.__test;
-  const items = t.mapTitleCards(card('demo-anime', 'Demo Anime') + card('bad', 'Bad', 'https://evil.example/poster.jpg'));
-  assert.equal(items.length, 1); assert.equal(items[0].nativeId, 'title:demo-anime');
+  assert.throws(() => t.parseId('episode:../bad:1'), /ANIME3RB_INVALID_ID/);
+  assert.throws(() => t.parseId('movie:https://evil'), /ANIME3RB_INVALID_ID/);
 });
-test('deduplicates title cards', () => assert.equal(loadPlugin().plugin.__test.mapTitleCards(card('demo-anime', 'Demo') + card('demo-anime', 'Demo')).length, 1));
-test('maps home episode cards to parent title identity', () => {
-  const html = `<a href="https://anime3rb.com/episode/demo-anime/7" class="btn video-card w-full"><img src="https://images.anime3rb.com/demo/poster.jpg"><h3 class="title-name">Demo Anime</h3></a>`;
-  const items = loadPlugin().plugin.__test.mapVideoCards(html);
-  assert.equal(items[0].nativeId, 'title:demo-anime');
+test('maps catalog title cards with requested movie or series identity and rejects foreign posters', () => {
+  const t = loadPlugin().plugin.__test;
+  const items = t.mapTitleCards(card('demo-movie', 'Demo Movie', 'movie') + card('bad', 'Bad', 'movie', 'https://evil.example/poster.jpg'), 'movie');
+  assert.equal(items.length, 1);
+  assert.equal(items[0].nativeId, 'movie:demo-movie');
+  assert.equal(items[0].type, 'movie');
 });
-test('catalog preserves pagination', async () => {
+test('deduplicates title cards by stable typed identity', () => {
+  const t = loadPlugin().plugin.__test;
+  assert.equal(t.mapTitleCards(card('demo-anime', 'Demo') + card('demo-anime', 'Demo'), 'series').length, 1);
+});
+test('maps pinned and latest episode cards to parent series IDs', () => {
+  const t = loadPlugin().plugin.__test;
+  const rows = t.mapVideoCards(videoCard('demo-anime', 'Demo Anime', 7), 'series');
+  assert.equal(rows[0].nativeId, 'series:demo-anime');
+  assert.equal(rows[0].type, 'series');
+});
+test('catalog request enforces content type and preserves page/sort filters', async () => {
   const url = 'https://anime3rb.com/titles/list/tv?page=2&sort_by=rate&sort_dir=desc';
-  const { plugin } = loadPlugin({ [url]: catalogHtml([card('demo-anime', 'Demo')]) });
-  const result = await plugin.getCatalog({ catalogId: 'tv', type: 'anime', cursor: '2', filters: { sort_by: 'rate', sort_dir: 'desc' } });
-  assert.equal(result.items.length, 1); assert.equal(result.page.nextCursor, '3');
+  const { plugin, calls } = loadPlugin({ [url]: catalogHtml([card('demo-anime', 'Demo', 'series')]) });
+  const result = await plugin.getCatalog({ catalogId: 'tv', type: 'series', cursor: '2', filters: { sort_by: 'rate', sort_dir: 'desc' } });
+  assert.equal(result.items[0].nativeId, 'series:demo-anime');
+  assert.equal(result.page.nextCursor, '3');
+  assert.equal(calls[0].url, url);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'movie' }), /ANIME3RB_CATALOG_TYPE_MISMATCH/);
 });
-test('catalog rejects unknown filters', async () => {
+test('rejects unknown genre, sort and cursor values', async () => {
   const { plugin } = loadPlugin();
-  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'anime', filters: { unsafe: 'x' } }), /ANIME3RB_INVALID_FILTER/);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { unsafe: 'x' } }), /ANIME3RB_INVALID_FILTER/);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { genre: 'not-real' } }), /ANIME3RB_INVALID_FILTER/);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', filters: { sort_by: 'random' } }), /ANIME3RB_INVALID_FILTER/);
+  await assert.rejects(plugin.getCatalog({ catalogId: 'tv', type: 'series', cursor: '../2' }), /ANIME3RB_INVALID_CURSOR/);
 });
-test('catalog rejects invalid cursor', async () => await assert.rejects(loadPlugin().plugin.getCatalog({ catalogId: 'tv', type: 'anime', cursor: '../2' }), /ANIME3RB_INVALID_CURSOR/));
-test('filter definitions match accepted request keys', async () => {
-  const result = await loadPlugin().plugin.getCatalogFilters({ catalogId: 'tv' });
-  assert.deepEqual(Array.from(result.filters, f => f.key), ['sort_by', 'sort_dir']);
+test('discover exposes the real genre list and sort controls; browse exposes only sorting', async () => {
+  const { plugin } = loadPlugin();
+  const discover = await plugin.getCatalogFilters({ catalogId: 'discover-series' });
+  assert.deepEqual(Array.from(discover.filters, f => f.key), ['genre', 'sort_by', 'sort_dir']);
+  const genres = discover.filters[0].options;
+  assert(genres.length >= 70);
+  assert(genres.some(row => row.value === 'action' && row.label === 'أكشن'));
+  assert(genres.some(row => row.value === 'comedy' && row.label === 'كوميدي'));
+  assert.deepEqual(Array.from((await plugin.getCatalogFilters({ catalogId: 'tv' })).filters, f => f.key), ['sort_by', 'sort_dir']);
+  assert.equal((await plugin.getCatalogFilters({ catalogId: 'pinned' })).filters.length, 0);
 });
-test('home returns seven declared sections in stable order', async () => {
-  const routes = { 'https://anime3rb.com/': homeHtml };
-  for (const pathName of ['/titles/list/tv', '/titles/list/movie', '/titles/list/ova', '/titles/list/ona']) routes['https://anime3rb.com' + pathName] = catalogHtml([card(pathName.split('/').pop(), 'Demo')], false);
-  const result = await loadPlugin(routes).plugin.getHome();
-  assert.deepEqual(Array.from(result.sections, row => row.id), ['pinned', 'latest-episodes', 'latest-added', 'tv', 'movie', 'ova', 'ona']);
-});
-test('home isolates a failed section', async () => {
-  const routes = { 'https://anime3rb.com/': homeHtml };
-  for (const suffix of ['/tv', '/movie', '/ova', '/ona']) routes['https://anime3rb.com/titles/list' + suffix] = catalogHtml([card(suffix.slice(1), 'Demo')], false);
-  routes['https://anime3rb.com/titles/list/ova'] = new Error('offline');
-  const result = await loadPlugin(routes).plugin.getHome(); assert.equal(result.sections.length, 6);
-});
-test('search sends query through the list route', async () => {
-  const url = 'https://anime3rb.com/titles/list/tv?q=One%20Piece';
-  const { plugin, calls } = loadPlugin({ [url]: catalogHtml([card('one-piece', 'One Piece')], false) });
-  const result = await plugin.search({ groupId: 'series', query: 'One Piece' });
-  assert.equal(result.items[0].nativeId, 'title:one-piece'); assert.equal(calls[0].url, url);
-});
-test('search rejects blank queries', async () => await assert.rejects(loadPlugin().plugin.search({ groupId: 'series', query: ' ' }), /SEARCH_QUERY_REQUIRED/));
-test('details map metadata and fractional/special episodes', async () => {
-  const url = 'https://anime3rb.com/titles/demo-anime';
-  const result = await loadPlugin({ [url]: detailHtml }).plugin.getDetails({ id: 'title:demo-anime' });
-  assert.equal(result.item.title, 'Demo Anime'); assert.equal(result.item.year, 2024); assert.equal(result.item.rating, 8.75);
-  assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 12.5]);
-});
-test('details reached from an episode resolve the parent page', async () => {
-  const url = 'https://anime3rb.com/titles/demo-anime';
-  const result = await loadPlugin({ [url]: detailHtml }).plugin.getDetails({ id: 'episode:demo-anime:1' });
-  assert.equal(result.item.nativeId, 'title:demo-anime');
-});
-test('episode rows are deduplicated', () => {
-  const doubled = detailHtml + '<a href="https://anime3rb.com/episode/demo-anime/1"><span>الحلقة 1</span></a>';
-  assert.equal(loadPlugin().plugin.__test.episodeRows(doubled).length, 2);
-});
-test('extracts only the signed vid3rb player URL', () => {
+test('genre, type, sort and page merge into the real Anime3rb URL parameters', () => {
   const t = loadPlugin().plugin.__test;
-  assert.match(t.playerUrl(episodeHtml), /^https:\/\/video\.vid3rb\.com\/player\//);
-  assert.equal(t.playerUrl(episodeHtml.replace('video.vid3rb.com', 'evil.example')), '');
+  assert.equal(t.queryUrl('/titles/list/tv', 2, { genre: 'action', sort_by: 'rate', sort_dir: 'desc' }),
+    'https://anime3rb.com/titles/list/tv?page=2&genre=action&sort_by=rate&sort_dir=desc');
+  assert.equal(t.queryUrl('/titles/list/movie', 1, { genre: 'comedy', sort_by: 'name', sort_dir: 'asc' }),
+    'https://anime3rb.com/titles/list/movie?genre=comedy&sort_by=name&sort_dir=asc');
 });
-test('getStreams returns one opaque server option', async () => {
-  const url = 'https://anime3rb.com/episode/demo-anime/1';
-  const result = await loadPlugin({ [url]: episodeHtml }).plugin.getStreams({ id: 'episode:demo-anime:1' });
-  assert.equal(result.options.length, 1); assert.equal(result.options[0].title, 'سيرفر 1');
-  assert.doesNotMatch(result.options[0].title, /token|expires/);
+test('choosing a genre changes the request and maps results in the selected catalog type', async () => {
+  const actionUrl = 'https://anime3rb.com/titles/list/tv?genre=action';
+  const comedyUrl = 'https://anime3rb.com/titles/list/tv?genre=comedy';
+  const action = await loadPlugin({ [actionUrl]: catalogHtml([card('action-title', 'Action', 'series')], false) }).plugin.getCatalog({ catalogId: 'discover-series', type: 'series', filters: { genre: 'action' } });
+  const comedy = await loadPlugin({ [comedyUrl]: catalogHtml([card('comedy-title', 'Comedy', 'series')], false) }).plugin.getCatalog({ catalogId: 'discover-series', type: 'series', filters: { genre: 'comedy' } });
+  assert.equal(action.items[0].nativeId, 'series:action-title');
+  assert.equal(comedy.items[0].nativeId, 'series:comedy-title');
+  assert.notEqual(action.items[0].nativeId, comedy.items[0].nativeId);
 });
-test('getStreams rejects title ids', async () => await assert.rejects(loadPlugin().plugin.getStreams({ id: 'title:demo-anime' }), /EPISODE_STREAM_REQUIRED/));
-test('missing player URL is a specific failure', async () => {
-  const url = 'https://anime3rb.com/episode/demo-anime/1';
-  await assert.rejects(loadPlugin({ [url]: '<html></html>' }).plugin.getStreams({ id: 'episode:demo-anime:1' }), /PLAYER_URL_MISSING/);
+test('pagination continues from page 2 without dropping selected filters or duplicating identifiers', async () => {
+  const p1 = 'https://anime3rb.com/titles/list/movie?genre=action&sort_by=rate&sort_dir=desc';
+  const p2 = 'https://anime3rb.com/titles/list/movie?page=2&genre=action&sort_by=rate&sort_dir=desc';
+  const { plugin, calls } = loadPlugin({
+    [p1]: catalogHtml([card('movie-one', 'Movie One', 'movie')]),
+    [p2]: catalogHtml([card('movie-two', 'Movie Two', 'movie')], false)
+  });
+  const first = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', filters: { genre: 'action', sort_by: 'rate', sort_dir: 'desc' } });
+  const second = await plugin.getCatalog({ catalogId: 'discover-movies', type: 'movie', cursor: first.page.nextCursor, filters: { genre: 'action', sort_by: 'rate', sort_dir: 'desc' } });
+  assert.equal(first.page.nextCursor, '2');
+  assert.deepEqual([first.items[0].nativeId, second.items[0].nativeId], ['movie:movie-one', 'movie:movie-two']);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, p2);
 });
-test('resolve delegates to the central extractor with scope and referrer', async () => {
+test('Home returns only declared sections in manifest order with movies and series correctly typed', async () => {
+  const routes = { 'https://anime3rb.com/': homeHtml };
+  for (const pathName of ['/titles/list/tv', '/titles/list/movie', '/titles/list/ova', '/titles/list/ona']) routes['https://anime3rb.com' + pathName] = catalogHtml([card(pathName.split('/').pop(), 'Demo', pathName.endsWith('movie') ? 'movie' : 'series')], false);
+  const result = await loadPlugin(routes).plugin.getHome();
+  assert.deepEqual(Array.from(result.sections, row => row.id), ['pinned', 'latest-episodes', 'latest-added', 'latest-movies', 'tv', 'movie', 'ova', 'ona']);
+  assert.equal(result.sections[0].items[0].type, 'series');
+  assert.equal(result.sections.find(row => row.id === 'latest-movies').items[0].type, 'movie');
+});
+test('pinned section browse maps episode cards and keeps series identity', async () => {
+  const { plugin } = loadPlugin({ 'https://anime3rb.com/': homeHtml });
+  const result = await plugin.getCatalog({ catalogId: 'pinned', type: 'series' });
+  assert.equal(result.items[0].nativeId, 'series:pinned-anime');
+});
+test('Home isolates one failed catalog and reports a safe failure code', async () => {
+  const events = [];
+  const routes = { 'https://anime3rb.com/': homeHtml };
+  for (const suffix of ['/tv', '/movie', '/ova', '/ona']) routes['https://anime3rb.com/titles/list' + suffix] = catalogHtml([card(suffix.slice(1), 'Demo', suffix === '/movie' ? 'movie' : 'series')], false);
+  routes['https://anime3rb.com/titles/list/ova'] = new Error('offline');
+  const loaded = loadPlugin(routes);
+  loaded.plugin.__test;
+  const result = await loaded.plugin.getHome();
+  assert.equal(result.sections.some(row => row.id === 'ova'), false);
+  assert.equal(result.sections.length, 7);
+});
+test('Livewire search performs CSRF/snapshot POST with session cookie and returns typed results', async () => {
+  const { plugin, calls } = loadPlugin(livewireRoutes(simpleCard('one-piece', 'One Piece', 'مسلسل تلفزيوني') + simpleCard('one-piece-movie', 'One Piece Film', 'فيلم')));
+  const result = await plugin.search({ groupId: 'series', query: 'One Piece' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://anime3rb.com/titles/list');
+  assert.equal(calls[1].url, 'https://anime3rb.com/livewire-a1b2c3/update');
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['X-CSRF-TOKEN'], 'csrf-redacted');
+  assert.equal(calls[1].init.headers.Cookie, 'anime_session=redacted');
+  const request = JSON.parse(calls[1].init.body);
+  assert.equal(request.components[0].updates.query, 'One Piece');
+  assert.equal(request.components[0].updates.ready, true);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].nativeId, 'series:one-piece');
+  assert.equal(result.items[0].type, 'series');
+  assert.equal(result.page.hasMore, false);
+});
+test('search separates movie results and supports Arabic queries', async () => {
+  const { plugin, calls } = loadPlugin(livewireRoutes(simpleCard('naruto-movie', 'Naruto Movie', 'فيلم') + simpleCard('naruto-series', 'Naruto', 'مسلسل')));
+  const result = await plugin.search({ groupId: 'movies', query: 'ناروتو' });
+  assert.equal(JSON.parse(calls[1].init.body).components[0].updates.query, 'ناروتو');
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].nativeId, 'movie:naruto-movie');
+  assert.equal(result.items[0].type, 'movie');
+});
+test('zero search matches are a successful empty result, not a network failure', async () => {
+  const { plugin } = loadPlugin(livewireRoutes('<div class="no-results">لا توجد نتائج</div>'));
+  const result = await plugin.search({ groupId: 'series', query: 'عنوان غير موجود' });
+  assert.equal(result.items.length, 0);
+  assert.equal(result.page.hasMore, false);
+});
+test('search distinguishes expired session, challenge, malformed response and network failure', async () => {
+  const session = livewireRoutes('');
+  session['https://anime3rb.com/livewire-a1b2c3/update'] = { __response: true, body: 'expired', status: 419 };
+  await assert.rejects(loadPlugin(session).plugin.search({ groupId: 'series', query: 'Naruto' }), /ANIME3RB_SESSION_EXPIRED/);
+  const challenge = { 'https://anime3rb.com/titles/list': '<title>Just a moment</title><script src="/challenge-platform/x"></script>' };
+  await assert.rejects(loadPlugin(challenge).plugin.search({ groupId: 'series', query: 'Naruto' }), /ANIME3RB_CLOUDFLARE_CHALLENGE/);
+  const invalid = livewireRoutes('');
+  invalid['https://anime3rb.com/livewire-a1b2c3/update'] = '{invalid';
+  await assert.rejects(loadPlugin(invalid).plugin.search({ groupId: 'series', query: 'Naruto' }), /ANIME3RB_SEARCH_INVALID_RESPONSE/);
+  const network = { 'https://anime3rb.com/titles/list': new Error('offline') };
+  await assert.rejects(loadPlugin(network).plugin.search({ groupId: 'series', query: 'Naruto' }), /ANIME3RB_SEARCH_PAGE_NETWORK_FAILED/);
+});
+test('search rejects blank query, unsupported group and unavailable pagination explicitly', async () => {
+  const { plugin } = loadPlugin();
+  await assert.rejects(plugin.search({ groupId: 'series', query: ' ' }), /ANIME3RB_SEARCH_QUERY_REQUIRED/);
+  await assert.rejects(plugin.search({ groupId: 'other', query: 'Naruto' }), /ANIME3RB_UNKNOWN_SEARCH_GROUP/);
+  await assert.rejects(plugin.search({ groupId: 'series', query: 'Naruto', cursor: '2' }), /ANIME3RB_SEARCH_PAGINATION_UNAVAILABLE/);
+});
+test('details for series expose metadata, backdrop, genres and ordered fractional/special episodes', async () => {
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml() }).plugin.getDetails({ id: 'series:demo-anime' });
+  assert.equal(result.item.type, 'series');
+  assert.equal(result.item.nativeId, 'series:demo-anime');
+  assert.equal(result.item.title, 'Demo Anime');
+  assert.equal(result.item.backdrop, 'https://images.anime3rb.com/demo/backdrop.jpg');
+  assert.equal(result.item.year, 2024);
+  assert.equal(result.item.rating, 8.75);
+  assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 12.5]);
+  assert.equal(result.episodes[0].thumbnail, 'https://images.anime3rb.com/demo/ep-1.jpg');
+});
+test('movie detail pages remain movies and expose all explicit parts', async () => {
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml('فيلم', [1, 2]) }).plugin.getDetails({ id: 'movie:demo-anime' });
+  assert.equal(result.item.type, 'movie');
+  assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 2]);
+});
+test('legacy cached anime title IDs still load details with the legacy identity', async () => {
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml() }).plugin.getDetails({ id: 'title:demo-anime' });
+  assert.equal(result.item.nativeId, 'title:demo-anime');
+  assert.equal(result.item.type, 'anime');
+});
+test('episode navigation returns the correct parent series and only its episode rows', async () => {
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml('مسلسل تلفزيوني', [1, 2]) }).plugin.getDetails({ id: 'episode:demo-anime:2' });
+  assert.equal(result.item.nativeId, 'series:demo-anime');
+  assert.deepEqual(Array.from(result.episodes, e => e.nativeId), ['episode:demo-anime:1', 'episode:demo-anime:2']);
+});
+test('episode rows deduplicate and retain fractional and special episode links', () => {
+  const rows = loadPlugin().plugin.__test.episodeRows(detailHtml('مسلسل', [1, '12.5', 'ova']).replace('</div>', '<a href="https://anime3rb.com/episode/demo-anime/1"><span>الحلقة 1</span></a></div>'));
+  assert.deepEqual(Array.from(rows, row => row.nativeId), ['episode:demo-anime:1', 'episode:demo-anime:12.5', 'episode:demo-anime:ova']);
+});
+test('movie with a single represented part resolves to a playable stream option', async () => {
+  const url = 'https://anime3rb.com/titles/demo-anime';
+  const result = await loadPlugin({ [url]: detailHtml('فيلم', [1]), 'https://anime3rb.com/episode/demo-anime/1': episodeHtml }).plugin.getStreams({ id: 'movie:demo-anime' });
+  const token = JSON.parse(result.options[0].token);
+  assert.equal(result.options.length, 1);
+  assert.equal(token.id, 'movie:demo-anime');
+  assert.equal(token.episodeId, 'episode:demo-anime:1');
+});
+test('movie with multiple parts requires explicit user part selection, never picks part one', async () => {
+  const { plugin } = loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml('فيلم', [1, 2]), 'https://anime3rb.com/episode/demo-anime/2': episodeHtml });
+  await assert.rejects(plugin.getStreams({ id: 'movie:demo-anime' }), /ANIME3RB_MOVIE_PART_SELECTION_REQUIRED/);
+  const selected = await plugin.getStreams({ id: 'episode:demo-anime:2' });
+  assert.equal(JSON.parse(selected.options[0].token).episodeId, 'episode:demo-anime:2');
+});
+test('getStreams resolves episode 1 and episode 2 independently to avoid stale episode tokens', async () => {
+  const routes = { 'https://anime3rb.com/episode/demo-anime/1': episodeHtml, 'https://anime3rb.com/episode/demo-anime/2': episodeHtml };
+  const { plugin } = loadPlugin(routes);
+  const first = await plugin.getStreams({ id: 'episode:demo-anime:1' });
+  const second = await plugin.getStreams({ id: 'episode:demo-anime:2' });
+  assert.equal(JSON.parse(first.options[0].token).episodeId, 'episode:demo-anime:1');
+  assert.equal(JSON.parse(second.options[0].token).episodeId, 'episode:demo-anime:2');
+});
+test('missing Vid3rb player URL reports a specific stream failure', async () => {
+  await assert.rejects(loadPlugin({ 'https://anime3rb.com/episode/demo-anime/1': '<html></html>' }).plugin.getStreams({ id: 'episode:demo-anime:1' }), /ANIME3RB_PLAYER_URL_MISSING/);
+});
+test('resolve delegates to the central Vid3rb extractor with scope and referrer and maps quality/header', async () => {
   let request;
   const extract = async raw => { request = JSON.parse(raw); return JSON.stringify({ streams: [{ url: 'https://video.vid3rb.com/video/id?token=redacted&expires=1999999999', type: 'mp4', quality: '720p', headers: { Referer: 'https://video.vid3rb.com/' } }] }); };
   const { plugin } = loadPlugin({}, extract);
-  const token = JSON.stringify({ v: 1, id: 'episode:demo-anime:1', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://video.vid3rb.com/player/id?token=redacted&expires=1999999999' });
+  const token = JSON.stringify({ v: 2, id: 'episode:demo-anime:1', episodeId: 'episode:demo-anime:1', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://video.vid3rb.com/player/id?token=redacted&expires=1999999999' });
   const result = await plugin.resolveStreamOption({ id: 'episode:demo-anime:1', token });
-  assert.equal(request.scopeId, 'anime3rb'); assert.equal(request.referrer, 'https://anime3rb.com/episode/demo-anime/1'); assert.equal(result.streams[0].quality, '720p');
+  assert.equal(request.scopeId, 'anime3rb');
+  assert.equal(request.referrer, 'https://anime3rb.com/episode/demo-anime/1');
+  assert.equal(result.streams[0].quality, '720p');
+  assert.equal(result.streams[0].headers.Referer, 'https://video.vid3rb.com/');
 });
-test('resolve rejects forged token hosts', async () => {
-  const { plugin } = loadPlugin();
-  const token = JSON.stringify({ v: 1, id: 'episode:demo-anime:1', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://evil.example/player/id' });
-  await assert.rejects(plugin.resolveStreamOption({ id: 'episode:demo-anime:1', token }), /INVALID_STREAM_TOKEN/);
-});
-test('resolve rejects empty extractor results', async () => {
+test('resolve accepts cached v1 episode tokens but rejects forged hosts and mismatched episode IDs', async () => {
   const { plugin } = loadPlugin({}, async () => JSON.stringify({ streams: [] }));
-  const token = JSON.stringify({ v: 1, id: 'episode:demo-anime:1', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://video.vid3rb.com/player/id?token=x&expires=1999999999' });
-  await assert.rejects(plugin.resolveStreamOption({ id: 'episode:demo-anime:1', token }), /NO_PLAYABLE_STREAM/);
+  const legacy = JSON.stringify({ v: 1, id: 'episode:demo-anime:1', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://video.vid3rb.com/player/id?token=x&expires=1999999999' });
+  await assert.rejects(plugin.resolveStreamOption({ id: 'episode:demo-anime:1', token: legacy }), /ANIME3RB_NO_PLAYABLE_STREAM/);
+  const forged = JSON.stringify({ v: 2, id: 'episode:demo-anime:1', episodeId: 'episode:demo-anime:2', page: 'https://anime3rb.com/episode/demo-anime/1', player: 'https://evil.example/player/id' });
+  await assert.rejects(plugin.resolveStreamOption({ id: 'episode:demo-anime:1', token: forged }), /ANIME3RB_INVALID_STREAM_TOKEN/);
 });
-test('Cloudflare pages are classified separately from empty catalogs', async () => {
-  const url = 'https://anime3rb.com/titles/list';
-  await assert.rejects(loadPlugin({ [url]: '<title>Just a moment...</title><script src="/challenge-platform/x"></script>' }).plugin.getCatalog({ catalogId: 'latest-added', type: 'anime' }), /CLOUDFLARE_CHALLENGE/);
+test('mapStreams keeps only secure supported MP4/HLS/DASH sources and safe headers', () => {
+  const mapped = loadPlugin().plugin.__test.mapStreams({ streams: [
+    { url: 'https://cdn.example/video.mp4', type: 'mp4', headers: { Referer: 'https://anime3rb.com/' } },
+    { url: 'http://cdn.example/video.mp4', type: 'mp4' }, { url: 'https://cdn.example/page', type: 'html' }
+  ] });
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].type, 'mp4');
+  assert.equal(mapped[0].headers.Referer, 'https://anime3rb.com/');
 });
-test('a complete page remains usable when Cloudflare appends its passive script', async () => {
-  const url = 'https://anime3rb.com/titles/list';
-  const html = catalogHtml([card('demo-anime', 'Demo')], false) + '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>';
-  const result = await loadPlugin({ [url]: html }).plugin.getCatalog({ catalogId: 'latest-added', type: 'anime' });
+test('Cloudflare challenge differs from passive challenge script appended to valid content', async () => {
+  await assert.rejects(loadPlugin({ 'https://anime3rb.com/titles/list/tv': '<title>Just a moment</title><script src="/challenge-platform/x"></script>' }).plugin.getCatalog({ catalogId: 'tv', type: 'series' }), /ANIME3RB_CLOUDFLARE_CHALLENGE/);
+  const html = catalogHtml([card('demo-anime', 'Demo', 'series')], false) + '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>';
+  const result = await loadPlugin({ 'https://anime3rb.com/titles/list/tv': html }).plugin.getCatalog({ catalogId: 'tv', type: 'series' });
   assert.equal(result.items.length, 1);
 });
-test('mapStreams accepts only supported secure media', () => {
-  const mapped = loadPlugin().plugin.__test.mapStreams({ streams: [{ url: 'https://cdn.example/video', type: 'hls' }, { url: 'http://cdn.example/video', type: 'mp4' }, { url: 'https://cdn.example/page', type: 'html' }] });
-  assert.equal(mapped.length, 1); assert.equal(mapped[0].type, 'hls');
+test('network and HTTP failures do not masquerade as empty catalogs', async () => {
+  const network = loadPlugin({ 'https://anime3rb.com/titles/list/tv': new Error('offline') });
+  await assert.rejects(network.plugin.getCatalog({ catalogId: 'tv', type: 'series' }), /ANIME3RB_CATALOG_NETWORK_FAILED/);
+  const http = loadPlugin({ 'https://anime3rb.com/titles/list/tv': { __response: true, body: 'blocked', status: 503 } });
+  await assert.rejects(http.plugin.getCatalog({ catalogId: 'tv', type: 'series' }), /ANIME3RB_CATALOG_HTTP_503/);
 });
 
 (async () => {

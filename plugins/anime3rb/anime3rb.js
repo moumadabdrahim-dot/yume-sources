@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.1";
+  var PLUGIN_VERSION = "0.1.0-rc.2";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -10,17 +10,45 @@
   var MAX_ITEMS = 60;
   var MAX_EPISODES = 3000;
   var CATALOGS = {
-    pinned: { path: "/", title: "الأنميات المثبتة", homeSlice: "pinned" },
-    "latest-episodes": { path: "/", title: "أحدث الحلقات", homeSlice: "latest" },
-    "latest-added": { path: "/titles/list", title: "آخر الأنميات المضافة" },
-    tv: { path: "/titles/list/tv", title: "مسلسلات الأنمي" },
-    movie: { path: "/titles/list/movie", title: "أفلام الأنمي" },
-    ova: { path: "/titles/list/ova", title: "قائمة الأوفا" },
-    ona: { path: "/titles/list/ona", title: "قائمة الأونا" },
-    special: { path: "/titles/list/special", title: "حلقات الأنمي الخاصة" },
-    "tv-special": { path: "/titles/list/tv-special", title: "حلقات خاصة تلفزيونية" }
+    pinned: { path: "/", title: "الأنميات المثبتة", type: "series", homeSlice: "pinned" },
+    "latest-episodes": { path: "/", title: "أحدث الحلقات", type: "series", homeSlice: "latest" },
+    "latest-added": { path: "/titles/list/tv", title: "آخر المسلسلات المضافة", type: "series", filters: "sort" },
+    "latest-movies": { path: "/titles/list/movie", title: "آخر الأفلام المضافة", type: "movie", filters: "sort" },
+    tv: { path: "/titles/list/tv", title: "مسلسلات الأنمي", type: "series", filters: "browse" },
+    movie: { path: "/titles/list/movie", title: "أفلام الأنمي", type: "movie", filters: "browse" },
+    ova: { path: "/titles/list/ova", title: "أنميات OVA", type: "series", filters: "browse" },
+    ona: { path: "/titles/list/ona", title: "أنميات ONA", type: "series", filters: "browse" },
+    special: { path: "/titles/list/special", title: "حلقات الأنمي الخاصة", type: "series", filters: "browse" },
+    "tv-special": { path: "/titles/list/tv-special", title: "حلقات خاصة تلفزيونية", type: "series", filters: "browse" },
+    "discover-movies": { path: "/titles/list/movie", title: "استكشاف أفلام الأنمي", type: "movie", filters: "discover" },
+    "discover-series": { path: "/titles/list/tv", title: "استكشاف مسلسلات الأنمي", type: "series", filters: "discover" }
   };
-  var HOME_IDS = ["pinned", "latest-episodes", "latest-added", "tv", "movie", "ova", "ona"];
+  var HOME_IDS = ["pinned", "latest-episodes", "latest-added", "latest-movies", "tv", "movie", "ova", "ona"];
+  var GENRES = [
+    ["action", "أكشن"], ["comedy", "كوميدي"], ["fantasy", "خيال"], ["adventure", "مغامرة"], ["drama", "دراما"],
+    ["shounen", "شونين"], ["romance", "رومانسي"], ["school", "مدرسي"], ["sci-fi", "خيال علمي"], ["supernatural", "خارق للطبيعة"],
+    ["seinen", "سينين"], ["mystery", "غموض"], ["adult-cast", "بطولة راشدين"], ["ecchi", "إيتشي"], ["historical", "تاريخي"],
+    ["slice-of-life", "الحياة اليومية"], ["super-power", "قوى خارقة"], ["mecha", "ميكا"], ["harem", "حريم"], ["military", "عسكري"],
+    ["sports", "رياضي"], ["isekai", "إيسيكاي"], ["suspense", "تشويق"], ["shoujo", "شوچو"], ["mythology", "أساطير"],
+    ["psychological", "نفسي"], ["horror", "رعب"], ["music", "موسيقى"], ["gore", "دموي"], ["parody", "ساخر"],
+    ["martial-arts", "قتالي"], ["detective", "بوليسي"], ["space", "فضاء"], ["cgdct", "كيوت"], ["award-winning", "حائز على جوائز"],
+    ["team-sports", "رياضات جماعية"], ["gag-humor", "كوميديا حركية"], ["kids", "للأطفال"], ["urban-fantasy", "خيال حضري"],
+    ["iyashikei", "إياشيكي"], ["reincarnation", "تناسخ وإعادة إحياء"], ["mahou-shoujo", "فتاة ساحرة"], ["workplace", "عمل"],
+    ["anthropomorphic", "أنثروبولوجي"], ["vampire", "مصاصو دماء"], ["samurai", "ساموراي"], ["time-travel", "سفر عبر الزمن"],
+    ["josei", "چوسي"], ["strategy-game", "استراتيجي"], ["love-polygon", "حب متعدد الأطراف"], ["otaku-culture", "ثقافة الأوتاكو"],
+    ["idols-female", "أيدول إناث"], ["organized-crime", "جريمة منظمة"], ["video-game", "ألعاب فيديو"], ["gourmet", "طعام"],
+    ["survival", "نجاة"], ["performing-arts", "فنون استعراضية"], ["racing", "سباق"], ["girls-love", "حب فتيات"],
+    ["avant-garde", "ابتكاري"], ["reverse-harem", "عكس حريم"], ["combat-sports", "رياضات قتالية"], ["childcare", "رعاية أطفال"],
+    ["visual-arts", "فنون بصرية"], ["high-stakes-game", "ألعاب عالية المخاطر"], ["love-status-quo", "حالة حب"], ["delinquents", "جانحون"],
+    ["idols-male", "أيدول ذكور"], ["pets", "حيوانات أليفة"], ["crossdressing", "تنكر في ملابس الجنس الآخر"], ["medical", "طبي"],
+    ["boys-love", "حب فتيان"], ["magical-sex-shift", "تبديل جنسي سحري"], ["showbiz", "صناعة الترفيه"], ["erotica", "ايروتيكا"],
+    ["villainess", "شريرة"], ["educational", "تعليمية"]
+  ];
+  var SORT_BY = [
+    { value: "addition_date", label: "تاريخ الإضافة" }, { value: "name", label: "الاسم" },
+    { value: "release_date", label: "تاريخ الإصدار" }, { value: "rate", label: "التقييم" }
+  ];
+  var SORT_DIR = [{ value: "desc", label: "تنازلي" }, { value: "asc", label: "تصاعدي" }];
 
   function fail(code) { throw new Error(code); }
   function text(value) { return value == null ? "" : String(value).replace(/\s+/g, " ").trim(); }
@@ -60,14 +88,17 @@
     var url = siteUrl(value), match = new RegExp("^https://anime3rb\\.com/" + kind + "/([a-z0-9][a-z0-9-]{0,199})(?:[/?#]|$)", "i").exec(url);
     return match ? match[1].toLowerCase() : "";
   }
-  function titleId(slug) { if (!/^[a-z0-9][a-z0-9-]{0,199}$/.test(slug || "")) fail("ANIME3RB_INVALID_TITLE_ID"); return "title:" + slug; }
+  function titleId(slug, type) {
+    if (!/^[a-z0-9][a-z0-9-]{0,199}$/.test(slug || "")) fail("ANIME3RB_INVALID_TITLE_ID");
+    return (type || "anime") + ":" + slug;
+  }
   function episodeId(slug, number) {
     if (!/^[a-z0-9][a-z0-9-]{0,199}$/.test(slug || "") || !/^[^:\s]{1,32}$/.test(String(number || ""))) fail("ANIME3RB_INVALID_EPISODE_ID");
     return "episode:" + slug + ":" + encodeURIComponent(String(number));
   }
   function parseId(value) {
-    var source = text(value), title = /^title:([a-z0-9][a-z0-9-]{0,199})$/.exec(source);
-    if (title) return { kind: "title", slug: title[1] };
+    var source = text(value), title = /^(movie|series|anime|title):([a-z0-9][a-z0-9-]{0,199})$/.exec(source);
+    if (title) return { kind: "title", type: title[1] === "title" ? "anime" : title[1], legacy: title[1] === "title", slug: title[2] };
     var episode = /^episode:([a-z0-9][a-z0-9-]{0,199}):([^:\s]{1,96})$/.exec(source);
     if (episode) {
       var number; try { number = decodeURIComponent(episode[2]); } catch (_) { fail("ANIME3RB_INVALID_EPISODE_ID"); }
@@ -83,15 +114,115 @@
     var contentMarker = /(?:\bwire:snapshot\s*=|\bclass\s*=\s*["'][^"']*\b(?:title-card|video-card|video-list)\b)/i.test(value);
     return challengeMarker && !contentMarker;
   }
-  async function requestHtml(url, stage) {
+  function diagnostic(stage, data) {
+    if (typeof root.__yume_diagnostic !== "function") return;
+    var safe = { pluginId: PLUGIN_ID, version: PLUGIN_VERSION, stage: stage };
+    data = data || {};
+    ["host", "httpStatus", "responseKind", "itemCount", "episodeCount", "sourceCount", "streamCount", "failureCode", "elapsedMs", "filterCount", "page"].forEach(function (key) {
+      if (data[key] != null) safe[key] = data[key];
+    });
+    try { root.__yume_diagnostic(JSON.stringify(safe)); } catch (_) {}
+  }
+  function safeFailureCode(error, fallback) {
+    var code = text(error && error.message);
+    return /^ANIME3RB_[A-Z0-9_]{1,72}$/.test(code) ? code : fallback;
+  }
+  async function requestHtmlResponse(url, stage, options) {
+    options = options || {};
     var response;
-    try { response = await fetch(url, { timeoutMs: 15000, headers: { "User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml", "Referer": BASE + "/" } }); }
-    catch (_) { fail("ANIME3RB_" + stage.toUpperCase() + "_NETWORK_ERROR"); }
-    if (!response || !response.ok) fail("ANIME3RB_" + stage.toUpperCase() + "_HTTP_" + Number(response && response.status || 0));
+    try {
+      response = await fetch(url, {
+        timeoutMs: options.timeoutMs || 15000,
+        method: options.method || "GET",
+        body: options.body,
+        headers: Object.assign({ "User-Agent": USER_AGENT, "Accept": options.accept || "text/html,application/xhtml+xml", "Referer": options.referer || BASE + "/" }, options.headers || {})
+      });
+    } catch (_) {
+      diagnostic(stage + "_failed", { host: "anime3rb.com", responseKind: "network", failureCode: "ANIME3RB_" + stage.toUpperCase() + "_NETWORK_FAILED" });
+      fail("ANIME3RB_" + stage.toUpperCase() + "_NETWORK_FAILED");
+    }
+    if (!response || !response.ok) {
+      var status = Number(response && response.status) || 0;
+      var httpCode = status === 419 ? "ANIME3RB_SESSION_EXPIRED" : "ANIME3RB_" + stage.toUpperCase() + "_HTTP_" + status;
+      diagnostic(stage + "_failed", { host: "anime3rb.com", httpStatus: status, responseKind: "http", failureCode: httpCode });
+      fail(httpCode);
+    }
     var html = await response.text();
-    if (!html || html.length > MAX_BODY) fail("ANIME3RB_" + stage.toUpperCase() + "_INVALID_BODY");
-    if (isChallenge(html)) fail("ANIME3RB_CLOUDFLARE_CHALLENGE");
-    return html;
+    if (!html || html.length > MAX_BODY) {
+      diagnostic(stage + "_failed", { host: "anime3rb.com", httpStatus: response.status, responseKind: "invalid_body", failureCode: "ANIME3RB_" + stage.toUpperCase() + "_INVALID_BODY" });
+      fail("ANIME3RB_" + stage.toUpperCase() + "_INVALID_BODY");
+    }
+    if (isChallenge(html)) {
+      diagnostic(stage + "_failed", { host: "anime3rb.com", httpStatus: response.status, responseKind: "challenge", failureCode: "ANIME3RB_CLOUDFLARE_CHALLENGE" });
+      fail("ANIME3RB_CLOUDFLARE_CHALLENGE");
+    }
+    return { body: html, response: response };
+  }
+  async function requestHtml(url, stage) {
+    return (await requestHtmlResponse(url, stage)).body;
+  }
+  function cookieHeader(setCookie) {
+    var header = String(setCookie || ""), cookies = [], seen = Object.create(null);
+    var re = /(?:^|,\s*)([!#$%&'*+.^_`|~0-9A-Za-z-]+=[^;,\s]+)(?=;|,|$)/g, match;
+    while ((match = re.exec(header))) {
+      var pair = match[1], key = pair.slice(0, pair.indexOf("=")).toLowerCase();
+      if (!seen[key]) { seen[key] = true; cookies.push(pair); }
+    }
+    return cookies.join("; ");
+  }
+  function componentTag(html, componentName) {
+    var name = String(componentName || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    var re = new RegExp("<[a-z][a-z0-9:-]*\\b[^>]*\\bwire:name\\s*=\\s*([\\\"'])" + name + "\\1[^>]*>", "i");
+    var match = re.exec(html || "");
+    return match ? match[0] : "";
+  }
+  function metaContent(html, name) {
+    var re = /<meta\b[^>]*>/gi, match;
+    while ((match = re.exec(html || ""))) {
+      var tag = match[0];
+      if (attr(tag, "name").toLowerCase() === name.toLowerCase()) return attr(tag, "content");
+    }
+    return "";
+  }
+  async function livewireSearch(query) {
+    var page = await requestHtmlResponse(BASE + "/titles/list", "search_page");
+    var tag = componentTag(page.body, "search"), snapshot = attr(tag, "wire:snapshot"), csrf = metaContent(page.body, "csrf-token");
+    var updateTagMatch = /<[^>]*data-update-uri\s*=\s*(["'])[^"']+\1[^>]*>/i.exec(page.body || "");
+    var updateUri = updateTagMatch ? attr(updateTagMatch[0], "data-update-uri") : "";
+    var endpoint = siteUrl(safeUrl(updateUri));
+    if (!tag || !snapshot || !csrf || !endpoint || !/^https:\/\/anime3rb\.com\/livewire-[a-z0-9-]+\/update\/?$/i.test(endpoint)) {
+      diagnostic("search_failed", { host: "anime3rb.com", responseKind: "livewire_metadata", failureCode: "ANIME3RB_SEARCH_SESSION_INVALID" });
+      fail("ANIME3RB_SEARCH_SESSION_INVALID");
+    }
+    var cookie = cookieHeader(page.response.headers && page.response.headers.get("set-cookie"));
+    var payload = JSON.stringify({
+      _token: csrf,
+      components: [{ snapshot: snapshot, updates: { query: query, ready: true }, calls: [] }]
+    });
+    var headers = {
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      "Origin": BASE,
+      "Referer": BASE + "/titles/list",
+      "X-Livewire": "true",
+      "X-CSRF-TOKEN": csrf
+    };
+    if (cookie) headers.Cookie = cookie;
+    var result = await requestHtmlResponse(endpoint, "search", {
+      method: "POST", body: payload, timeoutMs: 20000, accept: "application/json", referer: BASE + "/titles/list", headers: headers
+    });
+    var responseJson;
+    try { responseJson = JSON.parse(result.body); } catch (_) {
+      diagnostic("search_failed", { host: "anime3rb.com", httpStatus: result.response.status, responseKind: "invalid_json", failureCode: "ANIME3RB_SEARCH_INVALID_RESPONSE" });
+      fail("ANIME3RB_SEARCH_INVALID_RESPONSE");
+    }
+    var component = responseJson && Array.isArray(responseJson.components) && responseJson.components[0];
+    var resultHtml = component && component.effects && component.effects.html;
+    if (typeof resultHtml !== "string" || resultHtml.length > MAX_BODY) {
+      diagnostic("search_failed", { host: "anime3rb.com", httpStatus: result.response.status, responseKind: "livewire_html_missing", failureCode: "ANIME3RB_SEARCH_INVALID_RESPONSE" });
+      fail("ANIME3RB_SEARCH_INVALID_RESPONSE");
+    }
+    return { html: resultHtml, httpStatus: result.response.status };
   }
   function cardAnchors(html) {
     var re = /<a\b[^>]*href\s*=\s*(["'])(https:\/\/anime3rb\.com\/titles\/[a-z0-9-]+)\1[^>]*class\s*=\s*(["'])[^"']*\bw-full\b[^"']*\3[^>]*>[\s\S]*?<\/a>/gi;
@@ -99,29 +230,53 @@
     while ((match = re.exec(html || "")) && rows.length < MAX_ITEMS * 3) rows.push(match);
     return rows;
   }
-  function mapTitleCards(html) {
+  function mapTitleCards(html, contentType) {
+    contentType = contentType || "anime";
     return dedupe(cardAnchors(html).map(function (match) {
       var block = match[0], slug = slugFromUrl(match[2], "titles");
       var title = first(block, /<h[23]\b[^>]*class=["'][^"']*\btitle-name\b[^"']*["'][^>]*>([\s\S]*?)<\/h[23]>/i);
       var img = /<img\b[^>]*>/i.exec(block);
       if (!slug || !title || !img) return null;
-      return { pluginId: PLUGIN_ID, nativeId: titleId(slug), type: "anime", title: bounded(title, 300), poster: imageUrl(attr(img[0], "src")) };
+      return { pluginId: PLUGIN_ID, nativeId: titleId(slug, contentType), type: contentType, title: bounded(title, 300), poster: imageUrl(attr(img[0], "src")) };
     }).filter(function (item) { return item && item.poster; }), function (item) { return item.nativeId; }).slice(0, MAX_ITEMS);
   }
-  function mapVideoCards(html) {
+  function mapVideoCards(html, contentType) {
+    contentType = contentType || "series";
     var re = /<a\b[^>]*href\s*=\s*(["'])(https:\/\/anime3rb\.com\/episode\/([a-z0-9-]+)\/[^"']+)\1[^>]*class\s*=\s*(["'])[^"']*\bvideo-card\b[^"']*\4[^>]*>[\s\S]*?<\/a>/gi;
     var items = [], match;
     while ((match = re.exec(html || "")) && items.length < MAX_ITEMS) {
       var block = match[0], title = first(block, /<h3\b[^>]*class=["'][^"']*\btitle-name\b[^"']*["'][^>]*>([\s\S]*?)<\/h3>/i);
       var img = /<img\b[^>]*>/i.exec(block);
-      if (title && img) items.push({ pluginId: PLUGIN_ID, nativeId: titleId(match[3].toLowerCase()), type: "anime", title: bounded(title, 300), poster: imageUrl(attr(img[0], "src")) });
+      if (title && img) items.push({ pluginId: PLUGIN_ID, nativeId: titleId(match[3].toLowerCase(), contentType), type: contentType, title: bounded(title, 300), poster: imageUrl(attr(img[0], "src")) });
     }
     return dedupe(items.filter(function (item) { return item.poster; }), function (item) { return item.nativeId; });
   }
+  function mapSearchCards(html, group) {
+    var re = /<a\b[^>]*href\s*=\s*(["'])(https:\/\/anime3rb\.com\/titles\/[a-z0-9-]+)\1[^>]*class\s*=\s*(["'])[^"']*\bsimple-title-card\b[^"']*\3[^>]*>[\s\S]*?<\/a>/gi;
+    var out = [], match;
+    while ((match = re.exec(html || "")) && out.length < MAX_ITEMS * 3) {
+      var block = match[0], slug = slugFromUrl(match[2], "titles");
+      var title = first(block, /<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/i);
+      var img = /<img\b[^>]*>/i.exec(block), visible = cleanHtml(block);
+      if (!slug || !title || !img) continue;
+      var type = /(?:\bmovie\b|\bfilm\b|فيلم)/i.test(visible) ? "movie" : "series";
+      if (type !== group) continue;
+      var poster = imageUrl(attr(img[0], "src"));
+      if (poster) out.push({ pluginId: PLUGIN_ID, nativeId: titleId(slug, type), type: type, title: bounded(title, 300), poster: poster });
+    }
+    return dedupe(out, function (item) { return item.nativeId; }).slice(0, MAX_ITEMS);
+  }
   function homeSlices(html) {
-    var pinnedAt = (html || "").indexOf("الأنميات المثبتة");
-    var latestAt = (html || "").indexOf("أحدث الحلقات", Math.max(0, pinnedAt));
-    var addedAt = (html || "").indexOf("آخر الأنميات المضافة", Math.max(0, latestAt));
+    function headingAt(label) {
+      var re = /<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, match;
+      while ((match = re.exec(html || ""))) {
+        if (cleanHtml(match[0]) === label) return match.index;
+      }
+      return -1;
+    }
+    var pinnedAt = headingAt("الأنميات المثبتة");
+    var latestAt = headingAt("أحدث الحلقات");
+    var addedAt = headingAt("آخر الأنميات المضافة");
     return {
       pinned: pinnedAt >= 0 ? (html || "").slice(pinnedAt, latestAt > pinnedAt ? latestAt : undefined) : "",
       latest: latestAt >= 0 ? (html || "").slice(latestAt, addedAt > latestAt ? addedAt : undefined) : "",
@@ -134,8 +289,9 @@
     if (page > 1) params.push("page=" + page);
     filters = filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
     Object.keys(filters).forEach(function (key) {
-      if (["sort_by", "sort_dir"].indexOf(key) < 0) fail("ANIME3RB_INVALID_FILTER");
+      if (["genre", "sort_by", "sort_dir"].indexOf(key) < 0) fail("ANIME3RB_INVALID_FILTER");
       var value = text(filters[key]);
+      if (key === "genre" && !GENRES.some(function (entry) { return entry[0] === value; })) fail("ANIME3RB_INVALID_FILTER");
       if (key === "sort_by" && ["addition_date", "name", "release_date", "rate"].indexOf(value) < 0) fail("ANIME3RB_INVALID_FILTER");
       if (key === "sort_dir" && ["asc", "desc"].indexOf(value) < 0) fail("ANIME3RB_INVALID_FILTER");
       params.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
@@ -146,44 +302,60 @@
   function hasNext(html) { return /\brel\s*=\s*(["'])next\1/i.test(html || "") || /wire:click\s*=\s*(["'])nextPage\([^"']*\)\1/i.test(html || ""); }
   async function getCatalog(args) {
     args = args || {}; var id = text(args.catalogId), config = CATALOGS[id]; if (!config) fail("ANIME3RB_UNKNOWN_CATALOG");
-    if (text(args.type) !== "anime") fail("ANIME3RB_CATALOG_TYPE_MISMATCH");
+    if (text(args.type) !== config.type) fail("ANIME3RB_CATALOG_TYPE_MISMATCH");
     var page = pageNumber(args.cursor);
     if (config.homeSlice && page !== 1) fail("ANIME3RB_CATALOG_NOT_PAGINATED");
     var html = await requestHtml(queryUrl(config.path, page, args.filters), "catalog"), items;
     if (config.homeSlice) {
       var slices = homeSlices(html);
-      items = mapVideoCards(slices[config.homeSlice]);
+      items = mapVideoCards(slices[config.homeSlice], config.type);
       return { catalogId: id, items: items, page: { nextCursor: null, hasMore: false } };
     }
-    items = mapTitleCards(html);
-    return { catalogId: id, items: items, page: { nextCursor: hasNext(html) ? String(page + 1) : null, hasMore: hasNext(html) } };
+    items = mapTitleCards(html, config.type);
+    var more = hasNext(html);
+    diagnostic("catalog_result", { host: "anime3rb.com", itemCount: items.length, page: page });
+    return { catalogId: id, items: items, page: { nextCursor: more ? String(page + 1) : null, hasMore: more } };
   }
   async function getHome() {
-    var homeHtml = await requestHtml(BASE + "/", "home").catch(function () { return ""; }), slices = homeSlices(homeHtml);
-    var immediate = { pinned: mapVideoCards(slices.pinned), "latest-episodes": mapVideoCards(slices.latest), "latest-added": mapTitleCards(slices.added) };
+    var homeHtml = await requestHtml(BASE + "/", "home"), slices = homeSlices(homeHtml);
+    var immediate = { pinned: mapVideoCards(slices.pinned, "series"), "latest-episodes": mapVideoCards(slices.latest, "series") };
     var rows = await Promise.all(HOME_IDS.map(async function (id) {
       try {
         var items, more = false;
         if (Object.prototype.hasOwnProperty.call(immediate, id)) items = immediate[id];
-        else { var result = await getCatalog({ catalogId: id, type: "anime", filters: {} }); items = result.items; more = result.page.hasMore; }
+        else { var result = await getCatalog({ catalogId: id, type: CATALOGS[id].type, filters: {} }); items = result.items; more = result.page.hasMore; }
         return items.length ? { id: id, title: CATALOGS[id].title, items: items, hasMore: more } : null;
-      } catch (_) { return null; }
+      } catch (error) {
+        diagnostic("home_catalog_failed", { host: "anime3rb.com", failureCode: safeFailureCode(error, "ANIME3RB_HOME_CATALOG_FAILED") });
+        return null;
+      }
     }));
-    return { sections: rows.filter(Boolean) };
+    var sections = rows.filter(Boolean);
+    diagnostic("home_result", { host: "anime3rb.com", itemCount: sections.reduce(function (sum, row) { return sum + row.items.length; }, 0) });
+    return { sections: sections };
   }
   async function getCatalogFilters(args) {
-    var id = text(args && args.catalogId); if (!CATALOGS[id]) fail("ANIME3RB_UNKNOWN_CATALOG");
-    return { catalogId: id, filters: [
-      { key: "sort_by", kind: "select", label: "الترتيب", required: false, options: [{ value: "addition_date", label: "تاريخ الإضافة" }, { value: "name", label: "الاسم" }, { value: "release_date", label: "تاريخ الإصدار" }, { value: "rate", label: "التقييم" }] },
-      { key: "sort_dir", kind: "select", label: "الاتجاه", required: false, options: [{ value: "desc", label: "تنازلي" }, { value: "asc", label: "تصاعدي" }] }
+    var id = text(args && args.catalogId), config = CATALOGS[id]; if (!config) fail("ANIME3RB_UNKNOWN_CATALOG");
+    if (config.filters === "discover") return { catalogId: id, filters: [
+      { key: "genre", kind: "select", label: "التصنيف", required: false, options: GENRES.map(function (entry) { return { value: entry[0], label: entry[1] }; }), discoverPresentation: { role: "genre", priority: 10 } },
+      { key: "sort_by", kind: "select", label: "الترتيب", required: false, options: SORT_BY, discoverPresentation: { priority: 20 } },
+      { key: "sort_dir", kind: "select", label: "اتجاه الترتيب", required: false, options: SORT_DIR, discoverPresentation: { priority: 30 } }
     ] };
+    if (config.filters === "browse" || config.filters === "sort") return { catalogId: id, filters: [
+      { key: "sort_by", kind: "select", label: "الترتيب", required: false, options: SORT_BY },
+      { key: "sort_dir", kind: "select", label: "اتجاه الترتيب", required: false, options: SORT_DIR }
+    ] };
+    return { catalogId: id, filters: [] };
   }
   async function search(args) {
     args = args || {}; var query = bounded(args.query, 200); if (!query) fail("ANIME3RB_SEARCH_QUERY_REQUIRED");
-    var group = text(args.groupId), path = group === "movies" ? "/titles/list/movie" : (group === "series" ? "/titles/list/tv" : "");
-    if (!path) fail("ANIME3RB_UNKNOWN_SEARCH_GROUP");
-    var page = pageNumber(args.cursor), html = await requestHtml(queryUrl(path, page, {}, query), "search"), items = mapTitleCards(html);
-    return { groupId: group, items: items, page: { nextCursor: hasNext(html) ? String(page + 1) : null, hasMore: hasNext(html) } };
+    var group = text(args.groupId), contentType = group === "movies" ? "movie" : (group === "series" ? "series" : "");
+    if (!contentType) fail("ANIME3RB_UNKNOWN_SEARCH_GROUP");
+    if (args.cursor != null && args.cursor !== "") fail("ANIME3RB_SEARCH_PAGINATION_UNAVAILABLE");
+    var page = 1, livewire = await livewireSearch(query), items = mapSearchCards(livewire.html, contentType);
+    var more = false;
+    diagnostic("search_result", { host: "anime3rb.com", itemCount: items.length, page: page });
+    return { groupId: group, items: items, page: { nextCursor: more ? String(page + 1) : null, hasMore: more } };
   }
   function episodeRows(html) {
     var re = /<a\b[^>]*href\s*=\s*(["'])(https:\/\/anime3rb\.com\/episode\/([a-z0-9-]+)\/([^"'/?#]+))\1[^>]*>[\s\S]*?<\/a>/gi;
@@ -191,7 +363,8 @@
     while ((match = re.exec(html || "")) && out.length < MAX_EPISODES) {
       var block = match[0], number = decodeEntities(match[4]), label = first(block, /<span\b[^>]*>([\s\S]*?)<\/span>/i) || ("الحلقة " + number);
       var numeric = /^[0-9]+(?:\.[0-9]+)?$/.test(number) ? Number(number) : undefined;
-      out.push({ pluginId: PLUGIN_ID, nativeId: episodeId(match[3].toLowerCase(), number), season: 1, episode: numeric, title: bounded(label, 300) });
+      var image = /<img\b[^>]*>/i.exec(block);
+      out.push({ pluginId: PLUGIN_ID, nativeId: episodeId(match[3].toLowerCase(), number), season: 1, episode: numeric, title: bounded(label, 300), thumbnail: image ? imageUrl(attr(image[0], "src")) : undefined });
     }
     out = dedupe(out, function (row) { return row.nativeId; });
     out.sort(function (a, b) { return (a.episode == null ? 999999 : a.episode) - (b.episode == null ? 999999 : b.episode); });
@@ -201,15 +374,13 @@
     var parsed = parseId(id), title = first(html, /<h1\b[^>]*>[\s\S]*?<span\b[^>]*>([\s\S]*?)<\/span>/i);
     if (!title) fail("ANIME3RB_DETAILS_TITLE_MISSING");
     var posterTag = /<img\b[^>]*alt\s*=\s*(["'])بوستر[\s\S]{0,500}?\1[^>]*>/i.exec(html);
-    var background = firstRaw(html, /<section\b[^>]*style\s*=\s*(["'])[^"']*background\s*:\s*url\(\s*['"]?([^)'"]+)/i);
-    if (background && /^['"]$/.test(background)) background = "";
     var backdropMatch = /<section\b[^>]*style\s*=\s*["'][^"']*background\s*:\s*url\(\s*['"]?([^)'"]+)/i.exec(html || "");
     var genres = [], genreRe = /<a\b[^>]*href\s*=\s*(["'])https:\/\/anime3rb\.com\/genre\/[^"']+\1[^>]*>([\s\S]*?)<\/a>/gi, gm;
     while ((gm = genreRe.exec(html || "")) && genres.length < 30) genres.push(cleanHtml(gm[2]));
     var rating = Number(first(html, /<span\b[^>]*class=["']sr-only["'][^>]*>التقييم<\/span>\s*([0-9.]+)/i));
     var yearMatch = /title\s*=\s*(["'])((?:19|20)\d{2})-[^"']*\1/i.exec(html || "");
     return {
-      pluginId: PLUGIN_ID, nativeId: titleId(parsed.slug), type: "anime", title: bounded(title, 300),
+      pluginId: PLUGIN_ID, nativeId: parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type), type: parsed.type, title: bounded(title, 300),
       poster: posterTag ? imageUrl(attr(posterTag[0], "src")) : undefined,
       backdrop: backdropMatch ? imageUrl(backdropMatch[1]) : undefined,
       description: bounded(first(html, /<p\b[^>]*class=["']synopsis["'][^>]*>([\s\S]*?)<\/p>/i), 10000) || undefined,
@@ -219,9 +390,15 @@
     };
   }
   async function getDetails(args) {
-    var parsed = parseId(args && args.id); if (parsed.kind === "episode") parsed = { kind: "title", slug: parsed.slug };
-    var id = titleId(parsed.slug), html = await requestHtml(urlFor(parsed), "details"), episodes = episodeRows(html);
-    return { item: parseDetails(html, id), episodes: episodes };
+    var parsed = parseId(args && args.id); if (parsed.kind === "episode") parsed = { kind: "title", type: "series", slug: parsed.slug };
+    var id = parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type);
+    var html = await requestHtml(urlFor(parsed), "details"), episodes = episodeRows(html), item = parseDetails(html, id);
+    if (item.type !== parsed.type) {
+      diagnostic("details_failed", { host: "anime3rb.com", responseKind: "type_mismatch", episodeCount: episodes.length, failureCode: "ANIME3RB_DETAILS_TYPE_MISMATCH" });
+      fail("ANIME3RB_DETAILS_TYPE_MISMATCH");
+    }
+    diagnostic("details_result", { host: "anime3rb.com", itemCount: 1, episodeCount: episodes.length });
+    return { item: item, episodes: episodes };
   }
   function playerUrl(html) {
     var raw = firstRaw(html, /&quot;video_url&quot;:&quot;([\s\S]{1,12000}?)&quot;/i) || firstRaw(html, /"video_url"\s*:\s*"([^"]{1,12000})"/i);
@@ -230,14 +407,26 @@
     return url;
   }
   async function getStreams(args) {
-    var id = text(args && args.id), parsed = parseId(id); if (parsed.kind !== "episode") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
-    var page = urlFor(parsed), html = await requestHtml(page, "streams"), player = playerUrl(html);
+    var id = text(args && args.id), parsed = parseId(id), episode = parsed;
+    if (parsed.kind === "title") {
+      if (parsed.type !== "movie") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
+      var titleHtml = await requestHtml(urlFor(parsed), "streams"), availableEpisodes = episodeRows(titleHtml);
+      if (availableEpisodes.length !== 1) {
+        var movieFailure = availableEpisodes.length ? "ANIME3RB_MOVIE_PART_SELECTION_REQUIRED" : "ANIME3RB_EPISODE_MAPPING_FAILED";
+        diagnostic("streams_failed", { host: "anime3rb.com", episodeCount: availableEpisodes.length, failureCode: movieFailure });
+        fail(movieFailure);
+      }
+      episode = parseId(availableEpisodes[0].nativeId);
+    }
+    if (episode.kind !== "episode") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
+    var page = urlFor(episode), html = await requestHtml(page, "streams"), player = playerUrl(html);
     if (!player) fail("ANIME3RB_PLAYER_URL_MISSING");
-    return { options: [{ pluginId: PLUGIN_ID, nativeId: id, token: JSON.stringify({ v: 1, id: id, page: page, player: player }), title: "سيرفر 1", name: "Vid3rb", provider: "Anime3rb" }] };
+    return { options: [{ pluginId: PLUGIN_ID, nativeId: id, token: JSON.stringify({ v: 2, id: id, episodeId: episodeId(episode.slug, episode.number), page: page, player: player }), title: "سيرفر 1", name: "Vid3rb", provider: "Anime3rb" }] };
   }
   function streamToken(value, id) {
     var token; try { token = JSON.parse(text(value)); } catch (_) { fail("ANIME3RB_INVALID_STREAM_TOKEN"); }
-    if (!token || token.v !== 1 || token.id !== id || siteUrl(token.page) !== token.page || hostOf(token.player) !== PLAYER_HOST || !/^https:\/\/video\.vid3rb\.com\/player\//i.test(token.player)) fail("ANIME3RB_INVALID_STREAM_TOKEN");
+    var episode = token && token.episodeId ? parseId(token.episodeId) : token && token.v === 1 ? parseId(token.id) : null;
+    if (!token || (token.v !== 1 && token.v !== 2) || token.id !== id || !episode || episode.kind !== "episode" || siteUrl(token.page) !== token.page || hostOf(token.player) !== PLAYER_HOST || !/^https:\/\/video\.vid3rb\.com\/player\//i.test(token.player)) fail("ANIME3RB_INVALID_STREAM_TOKEN");
     return token;
   }
   function mapStreams(payload) {
@@ -248,7 +437,7 @@
     }).filter(Boolean);
   }
   async function resolveStreamOption(args) {
-    var id = text(args && args.id), parsed = parseId(id); if (parsed.kind !== "episode") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
+    var id = text(args && args.id); parseId(id);
     var token = streamToken(args && args.token, id); if (typeof root.__yume_extract_v1 !== "function") fail("ANIME3RB_EXTRACTOR_UNAVAILABLE");
     var raw;
     try { raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: PLUGIN_ID, url: token.player, referrer: token.page, headers: { "User-Agent": USER_AGENT, "Referer": BASE + "/" }, timeoutMs: 20000, perAttemptTimeoutMs: 7000 })); }
@@ -260,5 +449,5 @@
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search, getDetails: getDetails, getStreams: getStreams, resolveStreamOption: resolveStreamOption };
   if (root && root.module) root.module.exports = plugin;
-  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, catalogIds: HOME_IDS.slice() };
+  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, mapSearchCards: mapSearchCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, queryUrl: queryUrl, cookieHeader: cookieHeader, componentTag: componentTag, catalogIds: HOME_IDS.slice() };
 })(typeof globalThis !== "undefined" ? globalThis : this);

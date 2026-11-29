@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.4";
+  var PLUGIN_VERSION = "0.1.0-rc.5";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -130,7 +130,7 @@
     if (typeof root.__yume_diagnostic !== "function") return;
     var safe = { pluginId: PLUGIN_ID, version: PLUGIN_VERSION, stage: stage };
     data = data || {};
-    ["host", "httpStatus", "responseKind", "itemCount", "episodeCount", "sourceCount", "streamCount", "failureCode", "elapsedMs", "filterCount", "page"].forEach(function (key) {
+    ["host", "httpStatus", "responseKind", "itemCount", "episodeCount", "sourceCount", "streamCount", "failureCode", "elapsedMs", "filterCount", "page", "bodyChars"].forEach(function (key) {
       if (data[key] != null) safe[key] = data[key];
     });
     try { root.__yume_diagnostic(JSON.stringify(safe)); } catch (_) {}
@@ -147,6 +147,7 @@
         timeoutMs: options.timeoutMs || 15000,
         method: options.method || "GET",
         body: options.body,
+        maxResponseBytes: options.maxResponseBytes,
         headers: Object.assign({ "User-Agent": USER_AGENT, "Accept": options.accept || "text/html,application/xhtml+xml", "Referer": options.referer || BASE + "/" }, options.headers || {})
       });
     } catch (_) {
@@ -160,6 +161,10 @@
       fail(httpCode);
     }
     var html = await response.text();
+    if (html && html.slice(-"\n...[truncated]".length) === "\n...[truncated]") {
+      diagnostic(stage + "_failed", { host: "anime3rb.com", httpStatus: response.status, responseKind: "truncated_body", bodyChars: html.length, failureCode: "ANIME3RB_" + stage.toUpperCase() + "_BODY_TRUNCATED" });
+      fail("ANIME3RB_" + stage.toUpperCase() + "_BODY_TRUNCATED");
+    }
     if (!html || html.length > MAX_BODY) {
       diagnostic(stage + "_failed", { host: "anime3rb.com", httpStatus: response.status, responseKind: "invalid_body", failureCode: "ANIME3RB_" + stage.toUpperCase() + "_INVALID_BODY" });
       fail("ANIME3RB_" + stage.toUpperCase() + "_INVALID_BODY");
@@ -170,8 +175,8 @@
     }
     return { body: html, response: response };
   }
-  async function requestHtml(url, stage) {
-    return (await requestHtmlResponse(url, stage)).body;
+  async function requestHtml(url, stage, options) {
+    return (await requestHtmlResponse(url, stage, options)).body;
   }
   function cookieHeader(setCookie) {
     var header = String(setCookie || ""), cookies = [], seen = Object.create(null);
@@ -449,7 +454,7 @@
   async function getDetails(args) {
     var parsed = parseId(args && args.id); if (parsed.kind === "episode") parsed = { kind: "title", type: "series", slug: parsed.slug };
     var id = parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type);
-    var html = await requestHtml(urlFor(parsed), "details"), episodes = episodeRows(html), item = parseDetails(html, id);
+    var html = await requestHtml(urlFor(parsed), "details", { maxResponseBytes: MAX_BODY }), episodes = episodeRows(html), item = parseDetails(html, id);
     if (item.type !== parsed.type) {
       diagnostic("details_failed", { host: "anime3rb.com", responseKind: "type_mismatch", episodeCount: episodes.length, failureCode: "ANIME3RB_DETAILS_TYPE_MISMATCH" });
       fail("ANIME3RB_DETAILS_TYPE_MISMATCH");

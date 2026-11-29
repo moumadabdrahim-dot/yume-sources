@@ -7,7 +7,8 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.4';
+const VERSION = '0.1.0-rc.5';
+const onePieceEpisodes = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-video-list.html'), 'utf8');
 
 const card = (slug, title, type = 'series', poster = `https://images.anime3rb.com/${slug}/poster.jpg`) => `
 <div class="title-card"><a href="https://anime3rb.com/titles/${slug}" class="btn btn-md btn-plain w-full">
@@ -72,7 +73,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.4 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.5 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -280,6 +281,56 @@ test('details for series expose metadata, backdrop, genres and ordered fractiona
   assert.equal(result.item.externalIds, undefined);
   assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 12.5]);
   assert.equal(result.episodes[0].thumbnail, 'https://images.anime3rb.com/demo/ep-1.jpg');
+});
+test('One Piece source fixture contains all 1180 linked episodes and getDetails preserves late identities', async () => {
+  const html = detailHtml('مسلسل تلفزيوني', []).replace('<div class="video-list"></div>', onePieceEpisodes);
+  const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/titles/one-piece': html });
+  const result = await plugin.getDetails({ id: 'series:one-piece' });
+
+  assert.equal(calls[0].init.maxResponseBytes, 4_000_000);
+  assert.equal(result.episodes.length, 1180);
+  assert.equal(result.episodes[0].nativeId, 'episode:one-piece:1');
+  assert.equal(result.episodes[511].nativeId, 'episode:one-piece:512');
+  assert.equal(result.episodes[999].nativeId, 'episode:one-piece:1000');
+  assert.equal(result.episodes[1179].nativeId, 'episode:one-piece:1180');
+  assert.equal(result.episodes.at(-1).episode, 1180);
+  assert.deepEqual(Array.from(result.episodes, row => row.episode), Array.from({ length: 1180 }, (_, index) => index + 1));
+  assert(Buffer.byteLength(JSON.stringify(result)) < 1_000_000, 'the converted details payload stays below the legacy one-megabyte transport cap');
+});
+test('details request declares a bounded large response and rejects the native truncation marker', async () => {
+  const truncated = detailHtml().replace('</div>', '</div>') + '\n...[truncated]';
+  const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/titles/demo-anime': truncated });
+  await assert.rejects(plugin.getDetails({ id: 'series:demo-anime' }), /ANIME3RB_DETAILS_BODY_TRUNCATED/);
+  assert.equal(calls[0].init.maxResponseBytes, 4_000_000);
+});
+test('details preserve the exact count, order, and playable identity across episode-list sizes', async () => {
+  for (const count of [12, 100, 511, 512, 513, 1000, 1180, 1500]) {
+    const numbers = Array.from({ length: count }, (_, index) => index + 1);
+    const html = detailHtml('مسلسل تلفزيوني', numbers);
+    const { plugin } = loadPlugin({ 'https://anime3rb.com/titles/demo-anime': html });
+    const result = await plugin.getDetails({ id: 'series:demo-anime' });
+    assert.equal(result.episodes.length, count, `episode count ${count}`);
+    assert.equal(result.episodes[0].episode, 1);
+    assert.equal(result.episodes.at(-1).episode, count);
+    assert.equal(result.episodes[511]?.nativeId, count >= 512 ? 'episode:demo-anime:512' : undefined);
+    assert.equal(result.episodes[999]?.nativeId, count >= 1000 ? 'episode:demo-anime:1000' : undefined);
+    assert.equal(result.episodes[1179]?.nativeId, count >= 1180 ? 'episode:demo-anime:1180' : undefined);
+    assert.equal(new Set(Array.from(result.episodes, row => row.nativeId)).size, count);
+  }
+});
+test('episode source data is not filled across gaps and special or decimal IDs remain exact', () => {
+  const html = detailHtml('مسلسل', [1, 2, 1000, '12.5', 'ova']);
+  const rows = loadPlugin().plugin.__test.episodeRows(html);
+  assert.deepEqual(Array.from(rows, row => row.nativeId), [
+    'episode:demo-anime:1', 'episode:demo-anime:2', 'episode:demo-anime:12.5', 'episode:demo-anime:1000', 'episode:demo-anime:ova'
+  ]);
+});
+test('late episode selection reaches streams with its unchanged source identity', async () => {
+  const id = 'episode:one-piece:1180';
+  const { plugin } = loadPlugin({ 'https://anime3rb.com/episode/one-piece/1180': episodeHtml });
+  const result = await plugin.getStreams({ id });
+  assert.equal(result.options.length, 1);
+  assert.equal(JSON.parse(result.options[0].token).episodeId, id);
 });
 test('detail parsing extracts scoped multilingual aliases and external IDs without changing the display title', async () => {
   const { plugin, calls } = loadPlugin({ 'https://anime3rb.com/titles/kuroshitsuji-kishuku-gakkou-hen': animeDetailsWithAliases });

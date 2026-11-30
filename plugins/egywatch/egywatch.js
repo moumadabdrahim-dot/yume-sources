@@ -855,7 +855,7 @@ function mapExtractedStreams(payload, identity, title, quality, subtitles) {
   }).filter(Boolean);
 }
 
-async function extractSelectedSource(identity, url, headers, title, quality, subtitles) {
+async function extractSelectedSource(identity, url, headers, title, quality, subtitles, sourceId, sourceName) {
   var bridge = typeof globalThis !== "undefined" && globalThis.__yume_extract_v1;
   if (typeof bridge !== "function") {
     throw error("EGYWATCH_EXTRACTOR_UNAVAILABLE", "YumeTV media verification is unavailable");
@@ -863,6 +863,8 @@ async function extractSelectedSource(identity, url, headers, title, quality, sub
   var request = {
     scopeId: PLUGIN_ID,
     url: url,
+    sourceId: text(sourceId, 128) || undefined,
+    sourceName: text(sourceName, 160) || undefined,
     headers: headers,
     timeoutMs: 20000,
     perAttemptTimeoutMs: 6000
@@ -952,7 +954,16 @@ async function resolveStreamOption(args) {
   var label = text(selected.video_name, 100) || "Egywatch";
   var quality = qualityLabel(selected);
   var subtitles = publicSubtitles(source.parent && (source.parent.substitles || source.parent.subtitles));
-  var streams = await extractSelectedSource(identity, url, headers.headers, label, quality, subtitles);
+  var streams = await extractSelectedSource(
+    identity,
+    url,
+    headers.headers,
+    label,
+    quality,
+    subtitles,
+    "row:" + String(selection.videoId),
+    text(selected.server, 100) || label
+  );
   var language = text(selected.lang, 40);
   if (language) streams.forEach(function (stream) { stream.language = language; });
   return { streams: streams, options: [] };

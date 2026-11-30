@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.4';
+const VERSION = '0.1.0-rc.5';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -337,6 +337,8 @@ test('resolve re-fetches the selected row and forwards safe headers and format t
   assert.equal(extractionCalls.length, 1);
   assert.equal(extractionCalls[0].url, 'https://media.example.invalid/movie.mp4');
   assert.equal(extractionCalls[0].referrer, 'https://player.example.invalid/');
+  assert.equal(extractionCalls[0].sourceId, 'row:9001');
+  assert.equal(typeof extractionCalls[0].sourceName, 'string');
 });
 
 test('episode stream resolution refetches the exact season and verifies returned media through Yume extractor', async () => {

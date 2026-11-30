@@ -6,6 +6,7 @@ var API_BASES = [
 ];
 // Public client API path code documented by the CS-AR Egywatch integration.
 var API_CODE = "p2lbgWkFrykA4QyUmpHihzmc5BNzIABq";
+var MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 var MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
 var MAX_CATALOG_PAGES = 5000;
 var MAX_SEASON_PAGES = 100;
@@ -118,11 +119,18 @@ async function requestJson(route) {
     var query = queryIndex < 0 ? "" : normalized.slice(queryIndex);
     var endpoint = API_BASES[index] + path + "/" + API_CODE + query;
     try {
-      var response = await fetch(endpoint, { method: "GET", headers: { Accept: "application/json" } });
+      var response = await fetch(endpoint, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        maxResponseBytes: MAX_RESPONSE_BYTES
+      });
       if (!response || typeof response.text !== "function") throw error("EGYWATCH_HTTP_INVALID", "Invalid HTTP response");
       var body = await response.text();
       if (typeof body !== "string" || body.length > MAX_RESPONSE_CHARS) {
         throw error("EGYWATCH_RESPONSE_LIMIT", "Egywatch response is empty or too large");
+      }
+      if (body.slice(-"\n...[truncated]".length) === "\n...[truncated]") {
+        throw error("EGYWATCH_RESPONSE_TRUNCATED", "Egywatch response was truncated by the host");
       }
       var contentType = response.headers && typeof response.headers.get === "function"
         ? text(response.headers.get("content-type"), 100).toLowerCase() : "";
@@ -223,11 +231,34 @@ function stringList(value, limit) {
   return out;
 }
 
-function alternateTitles(item, title) {
+function sourceTitleAliases(item) {
+  var original = text(item.original_name || item.original_title, 1200);
+  if (!original) return [];
+  var seen = Object.create(null);
   var values = [];
-  var original = text(item.original_name || item.original_title, 300);
-  if (original && original.toLowerCase() !== title.toLowerCase()) values.push(original);
+  original.split("|").slice(0, 20).forEach(function (value) {
+    var label = text(value, 300);
+    var key = label.toLowerCase();
+    if (!label || seen[key]) return;
+    seen[key] = true;
+    values.push(label);
+  });
   return values;
+}
+
+function alternateTitles(item, title) {
+  var titleKey = title.toLowerCase();
+  return sourceTitleAliases(item).filter(function (value) { return value.toLowerCase() !== titleKey; });
+}
+
+function importedAnimeProvenance(item) {
+  var aliases = sourceTitleAliases(item);
+  if (aliases.length > 1) return true;
+  var description = text(item.subtitle || item.description, 1000).toLowerCase();
+  if (/(?:anime|ova|\u0623\u0646\u0645\u064a|\u0627\u0646\u0645\u064a|\u0623\u0648\u0641\u0627|\u0627\u0648\u0641\u0627)/.test(description)) return true;
+  var images = text(item.poster_path || item.poster || item.image, 2048) + " " +
+    text(item.backdrop_path || item.backdrop_path_tv || item.backdrop, 2048);
+  return /(?:myanimelist\.net|anime3rb)/i.test(images);
 }
 
 function yearFrom(item) {
@@ -251,7 +282,7 @@ function mapMedia(item, expectedType) {
     nativeId: mediaIdentity(type, id),
     type: type,
     title: title,
-    originalTitle: text(item.original_name || item.original_title, 300) || undefined,
+    originalTitle: sourceTitleAliases(item)[0] || undefined,
     poster: imageUrl(item.poster_path || item.poster || item.image),
     backdrop: imageUrl(item.backdrop_path || item.backdrop_path_tv || item.backdrop),
     year: yearFrom(item),
@@ -266,7 +297,10 @@ function mapMedia(item, expectedType) {
   var tmdb = positiveInteger(item.tmdb_id);
   var imdb = text(item.imdb_external_id || item.imdb_id, 40);
   if (tmdb) result.externalIds.tmdb = String(tmdb);
-  if (/^tt[0-9]{5,12}$/.test(imdb)) result.externalIds.imdb = imdb;
+  // Prefer one explicit TMDB identity when supplied. Egywatch's imported anime
+  // records can also reuse an unrelated standalone IMDb id across different
+  // titles, identified by their alias/anime provenance; never promote that id.
+  if (/^tt[0-9]{5,12}$/.test(imdb) && !tmdb && !importedAnimeProvenance(item)) result.externalIds.imdb = imdb;
   if (!Object.keys(result.externalIds).length) delete result.externalIds;
   if (!result.poster) delete result.poster;
   if (!result.backdrop) delete result.backdrop;
@@ -526,8 +560,8 @@ function mapEpisode(row, kind, workId, season) {
     episode: number,
     released: text(row.air_date, 40)
   };
-  var tmdb = positiveInteger(row.tmdb_id);
-  if (tmdb) result.externalIds = { tmdb: String(tmdb) };
+  // Episode-level ids are not work ids. Keeping them out of externalIds prevents
+  // a season/episode number from ever entering the work metadata resolver.
   ["thumbnail", "description", "season", "episode", "released", "externalIds"].forEach(function (key) {
     if (result[key] === null || result[key] === "" || result[key] === undefined) delete result[key];
   });

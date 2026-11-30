@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.3';
+const VERSION = '0.1.0-rc.4';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -94,7 +94,7 @@ test('catalog mapping preserves source metadata, namespaced IDs and pagination',
   assert.equal(first.items[0].nativeId, 'egywatch:movie:101');
   assert.equal(first.items[0].originalTitle, 'Sample Film');
   assert.equal(first.items[0].externalIds.tmdb, '550');
-  assert.equal(first.items[0].externalIds.imdb, 'tt1234567');
+  assert.equal(first.items[0].externalIds.imdb, undefined);
   assert.equal(first.items[0].year, 2025);
   assert.deepEqual(plain(first.items[0].genres), ['دراما']);
   assert.deepEqual(plain(first.page), { hasMore: true, nextCursor: '2', total: 3 });
@@ -192,6 +192,29 @@ test('search maps Arabic and English queries into the requested typed group', as
   await rejectsCode(plugin.search({ groupId: 'movies', query: '  ' }), 'EGYWATCH_INVALID_SEARCH');
 });
 
+test('One Piece imports keep trusted TMDB ids but reject conflicting or uncorroborated IMDb ids', () => {
+  const { plugin } = loadPlugin();
+  const imported = fixture('one-piece-regressions.json');
+  const longSeries = plugin.__test.mapMedia(imported.longSeriesDetail);
+  const special = plugin.__test.mapMedia(imported.specialWithoutTmdb);
+  const film = plugin.__test.mapMedia(imported.animeFilm);
+  assert.equal(longSeries.nativeId, 'egywatch:series:20109');
+  assert.deepEqual(plain(longSeries.externalIds), { tmdb: '37854' });
+  assert.equal(special.nativeId, 'egywatch:series:16041');
+  assert.equal(special.externalIds, undefined);
+  assert.equal(longSeries.originalTitle, 'One Piece');
+  assert.ok(longSeries.alternateTitles.includes('OP'));
+  assert.ok(longSeries.alternateTitles.includes('وان بيس'));
+  assert.deepEqual(plain(film.externalIds), { tmdb: '900667' });
+  assert.equal(film.type, 'movie');
+});
+
+test('ordinary standalone IMDb ids remain available when source provenance is not an anime import', () => {
+  const { plugin } = loadPlugin();
+  const mapped = plugin.__test.mapMedia({ id: 91, type: 'Serie', title: 'Drama', original_name: 'Drama', imdb_external_id: 'tt1234567' });
+  assert.deepEqual(plain(mapped.externalIds), { imdb: 'tt1234567' });
+});
+
 test('details map movie metadata without inventing external identifiers', async () => {
   const detail = fixture('movie-detail.json');
   const { plugin } = loadPlugin({ 'media/detail/101': detail });
@@ -242,6 +265,7 @@ test('series episode mapping uses collision-safe work/season/episode IDs and sta
   assert.deepEqual(plain(result.episodes.map(row => row.nativeId)), ['egywatch:episode:series:201:301:401', 'egywatch:episode:series:201:301:402']);
   assert.deepEqual(plain(result.episodes.map(row => row.episode)), [1, 2]);
   assert.equal(result.episodes[0].thumbnail, 'https://gateway.egywatch.live/images/episode.jpg');
+  assert.equal(result.episodes[0].externalIds, undefined);
   assert.equal(result.hasParentStreams, false);
   assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/seasonspaginate/301?page=1', 'series/season/301']);
 });
@@ -435,6 +459,35 @@ test('invalid JSON, HTML responses, and oversized response bodies are rejected',
   await rejectsCode(html.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_NOT_JSON');
   const large = loadPlugin({ 'movies/latestadded?page=1': { __http: true, body: ' '.repeat(2 * 1024 * 1024 + 1) } }).plugin;
   await rejectsCode(large.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_LIMIT');
+});
+
+test('requests opt into the bounded 2 MiB FetchBridge limit and detect host truncation explicitly', async () => {
+  const truncated = loadPlugin({
+    'movies/latestadded?page=1': { __http: true, body: '{"data":[]}' + '\n...[truncated]' }
+  });
+  await rejectsCode(truncated.plugin.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_TRUNCATED');
+  assert.ok(truncated.calls.every(call => call.init.maxResponseBytes === 2 * 1024 * 1024));
+});
+
+test('a full season response larger than 1 MiB is accepted and all episode ids survive', async () => {
+  const count = 1180;
+  const rows = Array.from({ length: count }, (_, index) => ({
+    id: 700000 + index,
+    episode_number: index + 1,
+    name: `Episode ${index + 1}`,
+    overview: 'x'.repeat(850)
+  }));
+  const { plugin, calls } = loadPlugin({
+    'series/show/20109': fixture('one-piece-regressions.json').longSeriesDetail,
+    'series/seasonspaginate/30852?page=1': { current_page: 1, data: [] },
+    'series/season/30852': { episodes: rows }
+  });
+  const result = await plugin.getDetails({ id: 'egywatch:series:20109' });
+  assert.equal(JSON.stringify({ episodes: rows }).length > 1024 * 1024, true);
+  assert.equal(result.episodes.length, count);
+  assert.equal(result.episodes[0].nativeId, 'egywatch:episode:series:20109:30852:700000');
+  assert.equal(result.episodes[count - 1].nativeId, `egywatch:episode:series:20109:30852:${700000 + count - 1}`);
+  assert.ok(calls.every(call => call.init.maxResponseBytes === 2 * 1024 * 1024));
 });
 
 test('plugin does not depend on URL, XMLHttpRequest, browser DOM or Node globals', async () => {

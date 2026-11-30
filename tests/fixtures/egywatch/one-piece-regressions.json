@@ -1,0 +1,31 @@
+{
+  "specialWithoutTmdb": {
+    "id": 16041,
+    "type": "Serie",
+    "title": "One Piece Recap",
+    "original_name": "One Piece: Romance Dawn Story - Recapping the TV Series So Far|One Piece Recap OVA|ون بيس ريكا",
+    "subtitle": "حلقة أوفا مستوردة",
+    "imdb_external_id": "tt17009538",
+    "first_air_date": "2010-03-17"
+  },
+  "animeFilm": {
+    "id": 1510,
+    "type": "Movie",
+    "title": "One Piece Film Red",
+    "original_name": "One Piece Film: Red|ONE PIECE FILM RED",
+    "tmdb_id": 900667,
+    "imdb_external_id": "tt16183464",
+    "release_date": "2022-08-06"
+  },
+  "longSeriesDetail": {
+    "id": 20109,
+    "type": "Serie",
+    "title": "One Piece",
+    "original_name": "One Piece|ONE PIECE|OP|وان بيس",
+    "subtitle": "سلسلة أنمي مستوردة",
+    "tmdb_id": 37854,
+    "imdb_external_id": "tt17009538",
+    "first_air_date": "1999-01-01",
+    "seasons": [{ "id": 30852, "season_number": 1 }]
+  }
+}

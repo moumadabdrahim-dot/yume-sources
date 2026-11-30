@@ -1,0 +1,10 @@
+{
+  "current_page": 1,
+  "last_page": 2,
+  "per_page": 2,
+  "total": 3,
+  "data": [
+    {"id": 101, "type": "movie", "title": "فيلم تجريبي", "original_title": "Sample Film", "release_date": "2025-03-11", "vote_average": 8.1, "poster_path": "/images/sample-poster.jpg", "backdrop_path": "/images/sample-backdrop.jpg", "overview": "وصف تجريبي", "genres": [{"name": "دراما"}], "tmdb_id": 550, "imdb_external_id": "tt1234567"},
+    {"id": 102, "type": "movie", "title": "فيلم ثانٍ", "release_date": "2024-08-19", "vote_average": 7.2}
+  ]
+}

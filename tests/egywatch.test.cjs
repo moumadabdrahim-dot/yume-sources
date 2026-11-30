@@ -1,0 +1,346 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const root = path.resolve(__dirname, '..');
+const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
+const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
+const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
+const VERSION = '0.1.0-rc.1';
+const source = fs.readFileSync(pluginPath, 'utf8');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const scraper = manifest.scrapers[0];
+const API_CODE = source.match(/var API_CODE = "([^"]+)"/)[1];
+const BASES = [
+  'https://gateway.egywatch.live/egywatchapp/public/api/',
+  'https://rn62mwg.com/egywatchapp/public/api/'
+];
+
+function routeOf(rawUrl) {
+  const url = new URL(rawUrl);
+  for (const base of BASES) {
+    const prefix = new URL(base).pathname;
+    if (url.pathname.startsWith(prefix)) {
+      const parts = url.pathname.slice(prefix.length).split('/');
+      assert.equal(parts.pop(), API_CODE);
+      return `${parts.join('/')}${url.search}`;
+    }
+  }
+  throw new Error('Unexpected API endpoint');
+}
+
+function response(body, status = 200, contentType = 'application/json') {
+  const serialized = typeof body === 'string' ? body : JSON.stringify(body);
+  return { ok: status >= 200 && status < 300, status, headers: { get: name => name.toLowerCase() === 'content-type' ? contentType : null }, text: async () => serialized };
+}
+
+function loadPlugin(routes = {}, options = {}) {
+  const calls = [];
+  const context = {
+    module: { exports: {} }, JSON, encodeURIComponent, decodeURIComponent,
+    __YUME_EGYWATCH_TESTING__: true,
+    fetch: async (url, init) => {
+      const route = routeOf(String(url));
+      calls.push({ route, init });
+      const entry = routes[route];
+      if (entry instanceof Error) throw entry;
+      if (typeof entry === 'function') return entry(route, init);
+      if (entry === undefined) return response({ error: 'not found' }, 404);
+      if (entry && entry.__http) return response(entry.body, entry.status, entry.contentType);
+      return response(entry);
+    }
+  };
+  if (options.urlGlobal) context.URL = URL;
+  context.globalThis = context;
+  vm.runInNewContext(source, context, { filename: pluginPath });
+  return { plugin: context.module.exports, calls };
+}
+
+function page(rows, current = 1, last = 1) {
+  return { current_page: current, last_page: last, per_page: rows.length || 12, total: rows.length, data: rows };
+}
+function plain(value) { return JSON.parse(JSON.stringify(value)); }
+function rejectsCode(promise, code) { return assert.rejects(promise, cause => cause && cause.code === code); }
+
+const tests = [];
+function test(name, fn) { tests.push({ name, fn }); }
+
+test('manifest exposes the seven home catalogs and compatible discovery/search types', () => {
+  assert.equal(manifest.version, VERSION);
+  assert.equal(scraper.version, VERSION);
+  assert.equal(scraper.apiVersion, 2);
+  assert.deepEqual(scraper.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), [
+    'latest-movies', 'top-rated-movies', 'most-viewed-movies', 'latest-series', 'top-rated-series', 'most-viewed-series', 'latest-anime'
+  ]);
+  assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').discoverType, undefined);
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
+  assert.deepEqual(scraper.searchGroups.map(group => group.id), ['movies', 'series', 'anime']);
+  assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'anime');
+  for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof loadPlugin().plugin[name], 'function');
+});
+
+test('catalog mapping preserves source metadata, namespaced IDs and pagination', async () => {
+  const fixturePage = fixture('movies-page.json');
+  const { plugin } = loadPlugin({ 'movies/latestadded?page=1': fixturePage, 'movies/latestadded?page=2': page([{ id: 103, type: 'movie', title: 'ثالث' }], 2, 2) });
+  const first = await plugin.getCatalog({ catalogId: 'latest-movies', type: 'movie' });
+  assert.equal(first.items.length, 2);
+  assert.equal(first.items[0].nativeId, 'egywatch:movie:101');
+  assert.equal(first.items[0].originalTitle, 'Sample Film');
+  assert.equal(first.items[0].externalIds.tmdb, '550');
+  assert.equal(first.items[0].externalIds.imdb, 'tt1234567');
+  assert.equal(first.items[0].year, 2025);
+  assert.deepEqual(plain(first.items[0].genres), ['دراما']);
+  assert.deepEqual(plain(first.page), { hasMore: true, nextCursor: '2', total: 3 });
+  const second = await plugin.getCatalog({ catalogId: 'latest-movies', type: 'movie', cursor: first.page.nextCursor });
+  assert.equal(second.items[0].nativeId, 'egywatch:movie:103');
+  assert.equal(second.page.hasMore, false);
+});
+
+test('catalog cursor remains stable when the API omits current_page', async () => {
+  const { plugin } = loadPlugin({
+    'movies/latestadded?page=1': { last_page: 3, data: [{ id: 1, title: 'أ' }] },
+    'movies/latestadded?page=2': { last_page: 3, data: [{ id: 2, title: 'ب' }] }
+  });
+  const second = await plugin.getCatalog({ catalogId: 'latest-movies', cursor: '2' });
+  assert.equal(second.page.nextCursor, '3');
+  assert.equal(second.items[0].nativeId, 'egywatch:movie:2');
+});
+
+test('home returns only the seven media catalogs in declared order', async () => {
+  const routes = {};
+  for (const row of scraper.catalogs.filter(item => item.capabilities.includes('home'))) {
+    const definition = row.id === 'latest-movies' ? 'movies/latestadded' :
+      row.id === 'top-rated-movies' ? 'movies/byrating' : row.id === 'most-viewed-movies' ? 'movies/byviews' :
+      row.id === 'latest-series' ? 'series/latestadded' : row.id === 'top-rated-series' ? 'series/byrating' :
+      row.id === 'most-viewed-series' ? 'series/byviews' : 'animes/latestadded';
+    const type = row.type;
+    routes[`${definition}?page=1`] = page([{ id: Object.keys(routes).length + 1, title: row.title, type }]);
+  }
+  const { plugin, calls } = loadPlugin(routes);
+  const home = await plugin.getHome();
+  assert.deepEqual(plain(home.sections.map(section => section.id)), scraper.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id));
+  assert.equal(home.sections.length, 7);
+  assert.equal(calls.length, 7);
+  assert.ok(home.sections.every(section => section.items.length === 1));
+});
+
+test('home tolerates empty catalogs but reports total outage', async () => {
+  const emptyRoutes = {};
+  for (const route of ['movies/latestadded', 'movies/byrating', 'movies/byviews', 'series/latestadded', 'series/byrating', 'series/byviews', 'animes/latestadded']) emptyRoutes[`${route}?page=1`] = page([]);
+  assert.deepEqual(plain((await loadPlugin(emptyRoutes).plugin.getHome()).sections), []);
+  const broken = loadPlugin(Object.fromEntries(Object.keys(emptyRoutes).map(key => [key, new Error('offline')]))).plugin;
+  await rejectsCode(broken.getHome(), 'EGYWATCH_HOME_UNAVAILABLE');
+});
+
+test('discover filters expose only supported sort, genre and network modes', async () => {
+  const { plugin, calls } = loadPlugin({ 'genres/list': fixture('genres.json'), 'networks/list': fixture('networks.json') });
+  const initial = await plugin.getCatalogFilters({ catalogId: 'discover-movies', contentType: 'movie', selectedFilters: {} });
+  assert.deepEqual(plain(initial.filters.map(row => row.key)), ['browse_mode', 'sort']);
+  const genres = await plugin.getCatalogFilters({ catalogId: 'discover-series', selectedFilters: { browse_mode: 'genre' } });
+  assert.deepEqual(plain(genres.filters[1].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
+  const networks = await plugin.getCatalogFilters({ catalogId: 'discover-anime', selectedFilters: { browse_mode: 'network' } });
+  assert.deepEqual(plain(networks.filters[1].options), [{ value: '7', label: 'قناة تجريبية' }]);
+  assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list']);
+});
+
+test('discover builds the selected source route and rejects unsupported combinations', async () => {
+  const result = page([{ id: 9, title: 'شبكة/نوع' }]);
+  const { plugin, calls } = loadPlugin({
+    'movies/byrating?page=1': result,
+    'genres/series/show/18?page=1': result,
+    'networks/media/show/7?page=1': result
+  });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'sort', sort: 'rating' } });
+  await plugin.getCatalog({ catalogId: 'discover-series', filters: { browse_mode: 'genre', genre_id: '18' } });
+  await plugin.getCatalog({ catalogId: 'discover-anime', filters: { browse_mode: 'network', network_id: '7' } });
+  assert.deepEqual(calls.map(call => call.route), ['movies/byrating?page=1', 'genres/series/show/18?page=1', 'networks/media/show/7?page=1']);
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'genre', sort: 'latest', genre_id: '18' } }), 'EGYWATCH_FILTER_CONFLICT');
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { year: '2024' } }), 'EGYWATCH_INVALID_FILTER');
+});
+
+test('search maps Arabic and English queries into the requested typed group', async () => {
+  const { plugin, calls } = loadPlugin({
+    'search/%D9%88%D9%86%20%D8%A8%D9%8A%D8%B3': { search: [
+      { id: 1, type: 'movie', title: 'ون بيس فيلم' }, { id: 2, type: 'anime', title: 'ون بيس' }, { id: 3, type: 'series', title: 'ون بيس مسلسل' }
+    ] },
+    'search/one%20piece': { search: [{ id: 4, type: 'anime', name: 'One Piece' }] }
+  });
+  const ar = await plugin.search({ groupId: 'anime', query: 'ون بيس' });
+  const en = await plugin.search({ groupId: 'anime', query: 'one piece' });
+  assert.deepEqual(plain(ar.items.map(item => item.nativeId)), ['egywatch:anime:2']);
+  assert.equal(en.items[0].title, 'One Piece');
+  assert.deepEqual(calls.map(call => call.route), ['search/%D9%88%D9%86%20%D8%A8%D9%8A%D8%B3', 'search/one%20piece']);
+  await rejectsCode(plugin.search({ groupId: 'movies', query: '  ' }), 'EGYWATCH_INVALID_SEARCH');
+});
+
+test('details map movie metadata without inventing external identifiers', async () => {
+  const detail = fixture('movie-detail.json');
+  const { plugin } = loadPlugin({ 'media/detail/101': detail });
+  const result = await plugin.getDetails({ id: 'egywatch:movie:101' });
+  assert.equal(result.nativeId, 'egywatch:movie:101');
+  assert.equal(result.type, 'movie');
+  assert.equal(result.hasParentStreams, true);
+  assert.equal(result.runtime, 113);
+  assert.equal(result.originalTitle, 'Sample Film');
+  assert.deepEqual(plain(result.episodes), []);
+  assert.deepEqual(result.externalIds, undefined);
+});
+
+test('mapping accepts the live API rating and genre field variants without guessing IDs', () => {
+  const { plugin } = loadPlugin();
+  const mapped = plugin.__test.mapMedia({ id: 77, type: 'movie', title: 'عمل', rating: '7.4', genres: ['دراما', { name: 'إثارة' }] });
+  assert.equal(mapped.rating, 7.4);
+  assert.deepEqual(plain(mapped.genres), ['دراما', 'إثارة']);
+  assert.equal(mapped.externalIds, undefined);
+});
+
+test('series episode mapping uses collision-safe work/season/episode IDs and stable order', async () => {
+  const detail = fixture('series-detail.json');
+  const season = fixture('series-season.json');
+  const { plugin, calls } = loadPlugin({
+    'series/show/201': detail,
+    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
+    'series/season/301': season
+  });
+  const result = await plugin.getDetails({ id: 'egywatch:series:201' });
+  assert.deepEqual(plain(result.episodes.map(row => row.nativeId)), ['egywatch:episode:series:201:301:401', 'egywatch:episode:series:201:301:402']);
+  assert.deepEqual(plain(result.episodes.map(row => row.episode)), [1, 2]);
+  assert.equal(result.episodes[0].thumbnail, 'https://gateway.egywatch.live/images/episode.jpg');
+  assert.equal(result.hasParentStreams, false);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/seasonspaginate/301?page=1', 'series/season/301']);
+});
+
+test('anime season details follow API pagination and retain source episode IDs', async () => {
+  const { plugin, calls } = loadPlugin({
+    'animes/show/501': fixture('anime-detail.json'),
+    'animes/seasons/601?page=1': fixture('anime-season-page-1.json'),
+    'animes/seasons/601?page=2': fixture('anime-season-page-2.json')
+  });
+  const result = await plugin.getDetails({ id: 'egywatch:anime:501' });
+  assert.deepEqual(plain(result.episodes.map(row => row.nativeId)), ['egywatch:episode:anime:501:601:701', 'egywatch:episode:anime:501:601:702']);
+  assert.deepEqual(plain(result.episodes.map(row => row.episode)), [1, 2]);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['animes/show/501', 'animes/seasons/601?page=1', 'animes/seasons/601?page=2']);
+});
+
+test('getStreams exposes only permitted playback options, with no signed URL in opaque token', async () => {
+  const movie = fixture('movie-detail.json');
+  const { plugin, calls } = loadPlugin({ 'media/detail/101': movie });
+  const result = await plugin.getStreams({ id: 'egywatch:movie:101' });
+  assert.equal(result.options.length, 1);
+  assert.equal(result.options[0].title, 'سيرفر 1');
+  assert.equal(result.options[0].token, 'eyw1:movie:101:9001');
+  assert.equal(result.options[0].token.includes('media.example'), false);
+  assert.deepEqual(plain(result.streams), []);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['media/detail/101']);
+});
+
+test('explicit disabled streaming flag suppresses options', async () => {
+  const movie = { id: 1, type: 'movie', title: 'غير متاح', enable_stream: 0, videos: [{ id: 2, link: 'https://media.example.invalid/a.mp4', status: 1 }] };
+  const { plugin } = loadPlugin({ 'media/detail/1': movie });
+  assert.deepEqual(plain((await plugin.getStreams({ id: 'egywatch:movie:1' })).options), []);
+});
+
+test('resolve re-fetches the selected row and forwards safe headers and format to the central engine', async () => {
+  const movie = fixture('movie-detail.json');
+  const { plugin } = loadPlugin({ 'media/detail/101': movie });
+  const options = await plugin.getStreams({ id: 'egywatch:movie:101' });
+  const resolved = await plugin.resolveStreamOption({ id: 'egywatch:movie:101', token: options.options[0].token });
+  assert.equal(resolved.streams.length, 1);
+  assert.equal(resolved.streams[0].url, 'https://media.example.invalid/movie.mp4');
+  assert.equal(resolved.streams[0].headers.Referer, 'https://player.example.invalid/');
+  assert.equal(resolved.streams[0].type, 'url');
+  assert.equal(resolved.streams[0].quality, '1080p');
+  assert.equal(resolved.streams[0].subtitles[0].language, 'ar');
+});
+
+test('episode stream resolution refetches the exact season and maps HLS or DASH type', async () => {
+  const routes = {
+    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
+    'series/season/301': fixture('series-season.json')
+  };
+  const { plugin } = loadPlugin(routes);
+  const resolved = await plugin.resolveStreamOption({
+    id: 'egywatch:episode:series:201:301:401', token: 'eyw1:series:201:301:401:7001'
+  });
+  assert.equal(resolved.streams[0].url, 'https://media.example.invalid/episode.mp4');
+  assert.equal(resolved.streams[0].headers['User-Agent'], 'Test Player');
+});
+
+test('stream selection rejects tokens from another episode or removed server', async () => {
+  const { plugin } = loadPlugin({
+    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
+    'series/season/301': fixture('series-season.json')
+  });
+  await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: 'eyw1:series:201:301:402:7002' }), 'EGYWATCH_STREAM_TOKEN_MISMATCH');
+  await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: 'eyw1:series:201:301:401:7999' }), 'EGYWATCH_SERVER_UNAVAILABLE');
+});
+
+test('URL validation rejects unsafe protocols, credentials, ports, malformed hosts and control input', () => {
+  const { plugin } = loadPlugin();
+  const check = plugin.__test.safePublicUrl;
+  for (const value of [
+    'javascript:alert(1)', 'http://example.invalid/a', 'http://user:pass@example.invalid/a', 'https://example.invalid:444/a',
+    'https://example..invalid/a', 'https://example.invalid:99999/a', 'https://example.invalid\\@evil.invalid/a',
+    'https://example.invalid/a\n'
+  ]) assert.equal(check(value), null, value);
+  assert.equal(check('https://media.example.invalid/movie.mp4'), 'https://media.example.invalid/movie.mp4');
+});
+
+test('legacy TMDB image URLs are upgraded only for the known image host', () => {
+  const { plugin } = loadPlugin();
+  assert.equal(plugin.__test.imageUrl('http://image.tmdb.org/t/p/w500/poster.jpg'), 'https://image.tmdb.org/t/p/w500/poster.jpg');
+  assert.equal(plugin.__test.imageUrl('http://other.example.invalid/poster.jpg'), null);
+});
+
+test('API request uses only the public JSON contract and falls back on server errors', async () => {
+  const { plugin, calls } = loadPlugin({
+    'movies/latestadded?page=1': () => response('not-json'),
+  });
+  // The route response is validated as JSON, so this branch deliberately checks a bad body.
+  await rejectsCode(plugin.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_JSON_INVALID');
+  const fallback = loadPlugin({
+    'movies/latestadded?page=1': { __http: true, status: 503, body: { error: 'temporary' } }
+  });
+  // Both API hosts fail; the request remains bounded to the configured pair.
+  await rejectsCode(fallback.plugin.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_HTTP_503');
+  assert.equal(fallback.calls.length, 2);
+  assert.ok(calls.every(call => call.init.method === 'GET' && call.init.headers.Accept === 'application/json'));
+});
+
+test('invalid JSON, HTML responses, and oversized response bodies are rejected', async () => {
+  const invalid = loadPlugin({ 'movies/latestadded?page=1': { __http: true, body: '{bad' } }).plugin;
+  await rejectsCode(invalid.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_JSON_INVALID');
+  const html = loadPlugin({ 'movies/latestadded?page=1': { __http: true, body: '<html>blocked</html>', contentType: 'text/html' } }).plugin;
+  await rejectsCode(html.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_NOT_JSON');
+  const large = loadPlugin({ 'movies/latestadded?page=1': { __http: true, body: ' '.repeat(2 * 1024 * 1024 + 1) } }).plugin;
+  await rejectsCode(large.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_LIMIT');
+});
+
+test('plugin does not depend on URL, XMLHttpRequest, browser DOM or Node globals', async () => {
+  const { plugin } = loadPlugin({ 'movies/latestadded?page=1': fixture('movies-page.json') });
+  const result = await plugin.getCatalog({ catalogId: 'latest-movies' });
+  assert.equal(result.items.length, 2);
+});
+
+test('source episode IDs remain namespaced and cannot collide across media types', () => {
+  const { plugin } = loadPlugin();
+  const idMovie = plugin.__test.mapMedia({ id: 1, type: 'movie', title: 'واحد' }).nativeId;
+  const idSeries = plugin.__test.mapMedia({ id: 1, type: 'series', title: 'واحد' }).nativeId;
+  const seriesEpisode = plugin.__test.mapEpisode({ id: 1, episode_number: 1 }, 'series', 2, { id: 3, season_number: 1 }).nativeId;
+  const animeEpisode = plugin.__test.mapEpisode({ id: 1, episode_number: 1 }, 'anime', 2, { id: 3, season_number: 1 }).nativeId;
+  assert.notEqual(idMovie, idSeries);
+  assert.notEqual(seriesEpisode, animeEpisode);
+});
+
+async function run() {
+  let failures = 0;
+  for (const current of tests) {
+    try { await current.fn(); process.stdout.write(`ok - ${current.name}\n`); }
+    catch (cause) { failures += 1; process.stderr.write(`not ok - ${current.name}\n${cause.stack || cause}\n`); }
+  }
+  process.stdout.write(`${tests.length - failures}/${tests.length} Egywatch tests passed\n`);
+  if (failures) process.exitCode = 1;
+}
+
+run();

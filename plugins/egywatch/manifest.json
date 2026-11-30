@@ -1,6 +1,6 @@
 {
   "name": "Egywatch",
-  "version": "0.1.0-rc.2",
+  "version": "0.1.0-rc.3",
   "description": "أفلام ومسلسلات وأنمي Egywatch مع التصفح والبحث والمواسم والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "egywatch",
       "name": "Egywatch",
       "description": "كتالوجات Egywatch والبحث العربي والإنجليزي وتفاصيل الأعمال وحلقاتها.",
-      "version": "0.1.0-rc.2",
+      "version": "0.1.0-rc.3",
       "filename": "egywatch.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
@@ -48,7 +48,7 @@
       "searchGroups": [
         {"id":"movies","title":"أفلام Egywatch","types":["movie"],"pagination":false,"displayType":"movie","presentation":{"posterShape":"portrait"}},
         {"id":"series","title":"مسلسلات Egywatch","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"portrait"}},
-        {"id":"anime","title":"أنمي Egywatch","types":["anime"],"pagination":false,"displayType":"anime","presentation":{"posterShape":"portrait"}}
+        {"id":"anime","title":"أنمي Egywatch","types":["anime"],"pagination":false,"displayType":"series","presentation":{"posterShape":"portrait"}}
       ]
     }
   ]

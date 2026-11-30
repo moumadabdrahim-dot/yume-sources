@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.2';
+const VERSION = '0.1.0-rc.3';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -82,7 +82,7 @@ test('manifest exposes the seven home catalogs and compatible discovery/search t
   assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').discoverType, 'series');
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
   assert.deepEqual(scraper.searchGroups.map(group => group.id), ['movies', 'series', 'anime']);
-  assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'anime');
+  assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'series');
   for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof loadPlugin().plugin[name], 'function');
 });
 

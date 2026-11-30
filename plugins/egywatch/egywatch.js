@@ -618,13 +618,29 @@ async function mapLimit(values, limit, callback) {
 async function loadWorkEpisodes(kind, workId, seasons) {
   if (!Array.isArray(seasons)) return [];
   if (seasons.length > MAX_SEASONS) throw error("EGYWATCH_SEASON_LIMIT", "Egywatch work has too many seasons");
-  var rowsBySeason = await mapLimit(seasons, 2, function (season) {
+  var seenSeasonIds = Object.create(null);
+  var ordered = seasons.map(function (season, index) {
+    return { season: season, index: index, id: isObject(season) ? positiveInteger(season.id) : null };
+  }).filter(function (entry) {
+    if (!entry.id || seenSeasonIds[String(entry.id)]) return false;
+    seenSeasonIds[String(entry.id)] = true;
+    return true;
+  }).sort(function (a, b) {
+    var aNumber = episodeNumber(a.season.season_number);
+    var bNumber = episodeNumber(b.season.season_number);
+    if (aNumber !== null && bNumber !== null && aNumber !== bNumber) return aNumber - bNumber;
+    if (aNumber !== null && bNumber === null) return -1;
+    if (aNumber === null && bNumber !== null) return 1;
+    return a.index - b.index;
+  });
+  var rowsBySeason = await mapLimit(ordered, 2, function (entry) {
+    var season = entry.season;
     if (!isObject(season) || !positiveInteger(season.id)) return Promise.resolve([]);
     return loadPagedSeason(kind, season);
   });
   var all = [];
   rowsBySeason.forEach(function (rows, index) {
-    var season = seasons[index];
+    var season = ordered[index].season;
     orderedEpisodes(rows, kind, workId, season).forEach(function (episode) { all.push(episode); });
     if (all.length > MAX_EPISODES) throw error("EGYWATCH_EPISODE_LIMIT", "Egywatch work exceeded the supported episode limit");
   });
@@ -777,6 +793,64 @@ function publicSubtitles(value) {
   }).filter(Boolean).slice(0, 20);
 }
 
+function mapExtractedStreams(payload, identity, title, quality, subtitles) {
+  var rows = payload && Array.isArray(payload.streams) ? payload.streams : [];
+  return rows.map(function (row) {
+    if (!isObject(row)) return null;
+    var url = safePublicUrl(row.url);
+    var type = text(row.type, 20).toLowerCase();
+    if (!url || ["mp4", "hls", "dash"].indexOf(type) < 0) return null;
+    // Keep only the extractor's output headers: it has already scoped the
+    // original request headers to the verified media host and redirects.
+    var headers = parseHeaders(row.headers);
+    if (headers.blocked) return null;
+    var stream = {
+      pluginId: PLUGIN_ID,
+      nativeId: identity.nativeId,
+      url: url,
+      title: "Egywatch",
+      name: title,
+      provider: "Egywatch",
+      type: type,
+      headers: headers.headers,
+      subtitles: subtitles
+    };
+    var extractedQuality = text(row.quality, 80) || quality;
+    if (extractedQuality) stream.quality = extractedQuality;
+    return stream;
+  }).filter(Boolean);
+}
+
+async function extractSelectedSource(identity, url, headers, title, quality, subtitles) {
+  var bridge = typeof globalThis !== "undefined" && globalThis.__yume_extract_v1;
+  if (typeof bridge !== "function") {
+    throw error("EGYWATCH_EXTRACTOR_UNAVAILABLE", "YumeTV media verification is unavailable");
+  }
+  var request = {
+    scopeId: PLUGIN_ID,
+    url: url,
+    headers: headers,
+    timeoutMs: 20000,
+    perAttemptTimeoutMs: 6000
+  };
+  if (headers.Referer) request.referrer = headers.Referer;
+  var raw;
+  try {
+    raw = await bridge(JSON.stringify(request));
+  } catch (_) {
+    throw error("EGYWATCH_EXTRACTION_FAILED", "YumeTV could not verify the selected media source");
+  }
+  var payload;
+  try { payload = typeof raw === "string" ? JSON.parse(raw) : raw; }
+  catch (_) { throw error("EGYWATCH_EXTRACTOR_INVALID_RESPONSE", "YumeTV returned an invalid media verification response"); }
+  if (!isObject(payload) || !Array.isArray(payload.streams)) {
+    throw error("EGYWATCH_EXTRACTOR_INVALID_RESPONSE", "YumeTV returned an invalid media verification response");
+  }
+  var streams = mapExtractedStreams(payload, identity, title, quality, subtitles);
+  if (!streams.length) throw error("EGYWATCH_NO_PLAYABLE_STREAM", "YumeTV did not verify a playable media source");
+  return streams;
+}
+
 function mapStreamOptions(identity, rows) {
   var output = [];
   var seen = Object.create(null);
@@ -842,23 +916,12 @@ async function resolveStreamOption(args) {
   var headers = parseHeaders(selected.header, selected.useragent);
   if (!url || headers.blocked) throw error("EGYWATCH_SERVER_UNAVAILABLE", "Selected Egywatch server is not available for playback");
   var label = text(selected.video_name, 100) || "Egywatch";
-  var stream = {
-    pluginId: PLUGIN_ID,
-    nativeId: identity.nativeId,
-    url: url,
-    title: "Egywatch",
-    name: label,
-    provider: "Egywatch",
-    headers: headers.headers,
-    type: truthyFlag(selected.hls) ? "hls" : truthyFlag(selected.embed) ? "embed" : "url"
-  };
   var quality = qualityLabel(selected);
-  if (quality) stream.quality = quality;
-  var language = text(selected.lang, 40);
-  if (language) stream.language = language;
   var subtitles = publicSubtitles(source.parent && (source.parent.substitles || source.parent.subtitles));
-  if (subtitles.length) stream.subtitles = subtitles;
-  return { streams: [stream], options: [] };
+  var streams = await extractSelectedSource(identity, url, headers.headers, label, quality, subtitles);
+  var language = text(selected.lang, 40);
+  if (language) streams.forEach(function (stream) { stream.language = language; });
+  return { streams: streams, options: [] };
 }
 
 var plugin = {

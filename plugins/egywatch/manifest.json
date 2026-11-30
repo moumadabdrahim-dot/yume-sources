@@ -1,6 +1,6 @@
 {
   "name": "Egywatch",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "description": "أفلام ومسلسلات وأنمي Egywatch مع التصفح والبحث والمواسم والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "egywatch",
       "name": "Egywatch",
       "description": "كتالوجات Egywatch والبحث العربي والإنجليزي وتفاصيل الأعمال وحلقاتها.",
-      "version": "0.1.0-rc.1",
+      "version": "0.1.0-rc.2",
       "filename": "egywatch.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
@@ -43,7 +43,7 @@
           {"key":"sort","kind":"select","label":"الترتيب","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20}},
           {"key":"genre_id","kind":"select","label":"النوع الفني","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20,"role":"genre"}},
           {"key":"network_id","kind":"select","label":"الشبكة","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20}}
-        ],"discoverCategory":{"id":"anime","label":"الأنمي"},"homeFallback":false,"presentation":{"posterShape":"portrait"}}
+        ],"discoverType":"series","discoverCategory":{"id":"anime","label":"الأنمي"},"homeFallback":false,"presentation":{"posterShape":"portrait"}}
       ],
       "searchGroups": [
         {"id":"movies","title":"أفلام Egywatch","types":["movie"],"pagination":false,"displayType":"movie","presentation":{"posterShape":"portrait"}},

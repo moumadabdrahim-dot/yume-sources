@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.5';
+const VERSION = '0.1.0-rc.6';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -258,7 +258,6 @@ test('series episode mapping uses collision-safe work/season/episode IDs and sta
   const season = fixture('series-season.json');
   const { plugin, calls } = loadPlugin({
     'series/show/201': detail,
-    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
     'series/season/301': season
   });
   const result = await plugin.getDetails({ id: 'egywatch:series:201' });
@@ -267,7 +266,7 @@ test('series episode mapping uses collision-safe work/season/episode IDs and sta
   assert.equal(result.episodes[0].thumbnail, 'https://gateway.egywatch.live/images/episode.jpg');
   assert.equal(result.episodes[0].externalIds, undefined);
   assert.equal(result.hasParentStreams, false);
-  assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/seasonspaginate/301?page=1', 'series/season/301']);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/season/301']);
 });
 
 test('details sort unordered seasons and deduplicate repeated season records without changing episode IDs', async () => {
@@ -278,9 +277,7 @@ test('details sort unordered seasons and deduplicate repeated season records wit
   };
   const { plugin, calls } = loadPlugin({
     'series/show/201': detail,
-    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
     'series/season/301': { episodes: [{ id: 401, episode_number: 1, name: 'أولى' }] },
-    'series/seasonspaginate/302?page=1': { current_page: 1, data: [] },
     'series/season/302': { episodes: [{ id: 402, episode_number: 1, name: 'ثانية' }] }
   });
   const result = await plugin.getDetails({ id: 'egywatch:series:201' });
@@ -288,7 +285,62 @@ test('details sort unordered seasons and deduplicate repeated season records wit
     'egywatch:episode:series:201:301:401', 'egywatch:episode:series:201:302:402'
   ]);
   assert.deepEqual(plain(result.episodes.map(row => row.season)), [1, 2]);
-  assert.equal(calls.filter(call => call.route === 'series/seasonspaginate/301?page=1').length, 1);
+  assert.equal(calls.filter(call => call.route.startsWith('series/season/')).length, 2);
+  assert.equal(calls.filter(call => call.route.startsWith('series/seasonspaginate/')).length, 0);
+});
+
+test('series details use one complete full-season request before considering pagination', async () => {
+  const { plugin, calls } = loadPlugin({
+    'series/show/201': fixture('series-detail.json'),
+    'series/season/301': fixture('series-season.json')
+  });
+  const result = await plugin.getDetails({ id: 'egywatch:series:201' });
+  assert.equal(result.episodes.length, 2);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/season/301']);
+});
+
+test('series season falls back to complete paginated data when full-season route is unavailable', async () => {
+  const { plugin, calls } = loadPlugin({
+    'series/show/201': fixture('series-detail.json'),
+    'series/season/301': { __http: true, status: 404, body: { error: 'not found' } },
+    'series/seasonspaginate/301?page=1': page([{ id: 401, episode_number: 1 }])
+  });
+  const result = await plugin.getDetails({ id: 'egywatch:series:201' });
+  assert.equal(result.episodes.length, 1);
+  assert.deepEqual(plain(calls.map(call => call.route)), ['series/show/201', 'series/season/301', 'series/seasonspaginate/301?page=1']);
+});
+
+test('series season rejects malformed, duplicate-id, or truncated full responses and recovers via paginator', async () => {
+  const badFullSeasons = [
+    { episodes: [{ episode_number: 1 }] },
+    { episodes: [{ id: 401 }, { id: 401 }] },
+    { __http: true, body: '{"episodes":[{"id":401}]}\n...[truncated]' }
+  ];
+  for (const badSeason of badFullSeasons) {
+    const { plugin, calls } = loadPlugin({
+      'series/show/201': fixture('series-detail.json'),
+      'series/season/301': badSeason,
+      'series/seasonspaginate/301?page=1': page([{ id: 402, episode_number: 1 }])
+    });
+    const result = await plugin.getDetails({ id: 'egywatch:series:201' });
+    assert.equal(result.episodes[0].nativeId, 'egywatch:episode:series:201:301:402');
+    assert.equal(calls.filter(call => call.route === 'series/seasonspaginate/301?page=1').length, 1);
+  }
+});
+
+test('series season requests remain bounded to two concurrent seasons', async () => {
+  let active = 0;
+  let maximum = 0;
+  const routes = { 'series/show/201': { id: 201, type: 'series', title: 'عمل', seasons: [301, 302, 303, 304].map(id => ({ id })) } };
+  for (const id of [301, 302, 303, 304]) routes[`series/season/${id}`] = async () => {
+    active += 1;
+    maximum = Math.max(maximum, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active -= 1;
+    return response({ episodes: [{ id: id + 1000, episode_number: 1 }] });
+  };
+  await loadPlugin(routes).plugin.getDetails({ id: 'egywatch:series:201' });
+  assert.equal(maximum, 2);
 });
 
 test('anime season details follow API pagination and retain source episode IDs', async () => {
@@ -343,7 +395,6 @@ test('resolve re-fetches the selected row and forwards safe headers and format t
 
 test('episode stream resolution refetches the exact season and verifies returned media through Yume extractor', async () => {
   const routes = {
-    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
     'series/season/301': fixture('series-season.json')
   };
   const { plugin, extractionCalls } = loadPlugin(routes, {
@@ -415,7 +466,6 @@ test('verified output headers are authoritative and source referrers are not re-
 
 test('stream selection rejects tokens from another episode or removed server', async () => {
   const { plugin } = loadPlugin({
-    'series/seasonspaginate/301?page=1': { current_page: 1, data: [] },
     'series/season/301': fixture('series-season.json')
   });
   await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: 'eyw1:series:201:301:402:7002' }), 'EGYWATCH_STREAM_TOKEN_MISMATCH');
@@ -481,7 +531,6 @@ test('a full season response larger than 1 MiB is accepted and all episode ids s
   }));
   const { plugin, calls } = loadPlugin({
     'series/show/20109': fixture('one-piece-regressions.json').longSeriesDetail,
-    'series/seasonspaginate/30852?page=1': { current_page: 1, data: [] },
     'series/season/30852': { episodes: rows }
   });
   const result = await plugin.getDetails({ id: 'egywatch:series:20109' });

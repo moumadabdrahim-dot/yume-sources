@@ -595,6 +595,28 @@ async function loadPagedSeason(kind, season) {
   var seasonId = positiveInteger(season.id);
   if (!seasonId) return [];
   var pageRoute = seasonRoute(kind, seasonId, true);
+  var fullSeasonAttempted = false;
+  if (kind === "series") {
+    fullSeasonAttempted = true;
+    try {
+      var fullSeason = await requestJson(seasonRoute(kind, seasonId, false));
+      var fullEpisodes = isObject(fullSeason) ? fullSeason.episodes : null;
+      if (Array.isArray(fullEpisodes) && fullEpisodes.length > 0 && fullEpisodes.length <= MAX_EPISODES) {
+        var fullIds = Object.create(null);
+        var fullIsComplete = fullEpisodes.every(function (episode) {
+          if (!isObject(episode)) return false;
+          var episodeId = positiveInteger(episode.id);
+          if (!episodeId || fullIds[String(episodeId)]) return false;
+          fullIds[String(episodeId)] = true;
+          return true;
+        });
+        if (fullIsComplete) return fullEpisodes;
+      }
+    } catch (fullSeasonError) {
+      // A missing, malformed, truncated, or unavailable full-season response
+      // may still be recoverable from the paginated endpoint below.
+    }
+  }
   var first = await requestJson(queryPage(pageRoute, 1));
   if (!isObject(first) || !Array.isArray(first.data)) throw error("EGYWATCH_EPISODE_PAGE_INVALID", "Egywatch episode page is invalid");
   var firstHasPageMeta = positiveInteger(first.last_page) !== null || positiveInteger(first.per_page) !== null || nonNegativeInteger(first.total) !== null;
@@ -623,8 +645,13 @@ async function loadPagedSeason(kind, season) {
     return rows;
   }
 
-  // The series paginator currently returns an empty page without paging metadata for
-  // populated seasons; use the documented full-season route in that case.
+  // Anime uses its paginator as the primary contract. When it cannot provide
+  // usable pagination, retain the full-season fallback. For series, the full
+  // endpoint was already attempted first; do not issue it twice.
+  if (fullSeasonAttempted) {
+    if (first.data.length === 0 && nonNegativeInteger(first.total) === 0) return [];
+    throw error("EGYWATCH_EPISODE_PAGE_INVALID", "Egywatch series season has no complete full-season or paginated response");
+  }
   var full = await requestJson(seasonRoute(kind, seasonId, false));
   var fullRows = kind === "series" ? full.episodes : arrayField(full, ["episodes", "data"]);
   if (!Array.isArray(fullRows)) throw error("EGYWATCH_SEASON_INVALID", "Egywatch full-season response is invalid");

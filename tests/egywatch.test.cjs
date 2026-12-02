@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.7';
+const VERSION = '0.1.0-rc.8';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -80,6 +80,8 @@ test('manifest exposes the seven home catalogs and compatible discovery/search t
     'latest-movies', 'top-rated-movies', 'most-viewed-movies', 'latest-series', 'top-rated-series', 'most-viewed-series', 'latest-anime'
   ]);
   assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').discoverType, 'series');
+  assert.equal(scraper.catalogs.find(row => row.id === 'latest-anime').type, 'series');
+  assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').type, 'series');
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.map(row => row.key), ['network_id', 'year', 'sort', 'genre_id']);
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].options.map(row => row.value), ['vide', 'created', 'createddes', 'toprated', 'view']);
@@ -131,8 +133,15 @@ test('home returns only the seven media catalogs in declared order', async () =>
   assert.equal(home.sections.length, 7);
   assert.equal(calls.length, 7);
   assert.ok(home.sections.every(section => section.items.length === 1));
+  for (const section of home.sections) {
+    const descriptor = scraper.catalogs.find(row => row.id === section.id);
+    assert.ok(section.items.every(item => item.type === descriptor.type), `${section.id} items must match the API v2 catalog type`);
+  }
   assert.ok(calls.some(call => call.route === 'networks/media/show/7869-vide-created-vide-anime?page=1'));
-  assert.equal(home.sections.find(section => section.id === 'latest-anime').items[0].type, 'series');
+  const anime = home.sections.find(section => section.id === 'latest-anime');
+  const animeDescriptor = scraper.catalogs.find(row => row.id === anime.id);
+  assert.equal(anime.items[0].type, animeDescriptor.type);
+  assert.equal(anime.items[0].nativeId, 'egywatch:series:7');
 });
 
 test('home tolerates empty catalogs but reports total outage', async () => {
@@ -171,13 +180,14 @@ test('discover filters expose source-backed combined anime options without chang
   assert.deepEqual(plain(genres.filters[1].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
   const networks = await plugin.getCatalogFilters({ catalogId: 'discover-movies', selectedFilters: { browse_mode: 'network' } });
   assert.deepEqual(plain(networks.filters[1].options), [{ value: '7', label: 'قناة تجريبية' }]);
-  const anime = await plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'anime' });
+  const anime = await plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'series' });
   assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year', 'sort', 'genre_id']);
   assert.deepEqual(plain(anime.filters[0].options), [
     { value: '7869', label: 'إنمي' }, { value: '9262', label: 'إنمي سرفر أنمي العرب' }
   ]);
   assert.equal(anime.filters[1].options[0].value, 'vide');
   assert.deepEqual(plain(anime.filters[2].options.map(row => row.value)), ['vide', 'created', 'createddes', 'toprated', 'view']);
+  await rejectsCode(plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'anime' }), 'EGYWATCH_CATALOG_TYPE_MISMATCH');
   assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list', 'networks/lists', 'genres/list']);
 });
 
@@ -189,15 +199,41 @@ test('anime catalog defaults to source network 7869 and preserves series operati
     'networks/media/show/7869?page=2': animePage2,
     'series/show/20109': { id: 20109, type: 'series', name: 'One Piece', seasons: [] }
   });
-  const first = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'anime' });
+  const first = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'series' });
   assert.equal(first.items[0].type, 'series');
   assert.equal(first.items[0].nativeId, 'egywatch:series:20109');
+  assert.equal(first.items[0].type, scraper.catalogs.find(row => row.id === 'discover-anime').type);
   assert.deepEqual(plain(first.page), { hasMore: true, nextCursor: '2', total: 1 });
   const second = await plugin.getCatalog({ catalogId: 'discover-anime', cursor: first.page.nextCursor });
   assert.equal(second.items[0].nativeId, 'egywatch:series:20108');
   const details = await plugin.getDetails({ id: first.items[0].nativeId });
   assert.equal(details.type, 'series');
   assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869?page=1', 'networks/media/show/7869?page=2', 'series/show/20109']);
+});
+
+test('anime library cards satisfy the host v2 type contract and remain detail-navigable', async () => {
+  const { plugin } = loadPlugin({
+    'networks/media/show/7869-vide-created-vide-anime?page=1': page([
+      { id: 20109, type: 'serie', name: 'One Piece' }
+    ]),
+    'networks/media/show/7869?page=1': page([
+      { id: 20109, type: 'serie', name: 'One Piece' }
+    ]),
+    'series/show/20109': { id: 20109, type: 'series', name: 'One Piece', seasons: [] }
+  });
+  const home = await plugin.getHome();
+  const animeSection = home.sections.find(section => section.id === 'latest-anime');
+  const homeDescriptor = scraper.catalogs.find(row => row.id === 'latest-anime');
+  assert.equal(animeSection.items[0].type, homeDescriptor.type);
+  assert.equal(animeSection.items[0].nativeId, 'egywatch:series:20109');
+
+  const catalog = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'series' });
+  const discoverDescriptor = scraper.catalogs.find(row => row.id === 'discover-anime');
+  assert.equal(catalog.items[0].type, discoverDescriptor.type);
+  assert.equal(catalog.items[0].nativeId, 'egywatch:series:20109');
+  const details = await plugin.getDetails({ id: catalog.items[0].nativeId });
+  assert.equal(details.type, 'series');
+  assert.equal(details.nativeId, 'egywatch:series:20109');
 });
 
 test('anime discovery composes network, year, source sort and genre using the native filter tuple', async () => {

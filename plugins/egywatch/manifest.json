@@ -1,6 +1,6 @@
 {
   "name": "Egywatch",
-  "version": "0.1.0-rc.7",
+  "version": "0.1.0-rc.8",
   "description": "أفلام ومسلسلات وأنمي Egywatch مع التصفح والبحث والمواسم والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "egywatch",
       "name": "Egywatch",
       "description": "كتالوجات Egywatch والبحث العربي والإنجليزي وتفاصيل الأعمال وحلقاتها.",
-      "version": "0.1.0-rc.7",
+      "version": "0.1.0-rc.8",
       "filename": "egywatch.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
@@ -25,7 +25,7 @@
         {"id":"latest-series","type":"series","title":"أحدث المسلسلات","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
         {"id":"top-rated-series","type":"series","title":"المسلسلات الأعلى تقييمًا","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
         {"id":"most-viewed-series","type":"series","title":"المسلسلات الأكثر مشاهدة","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
-        {"id":"latest-anime","type":"anime","title":"أحدث الأنمي","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
+        {"id":"latest-anime","type":"series","title":"أحدث الأنمي","capabilities":["home","browse","pagination"],"filters":[],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"portrait"}},
         {"id":"discover-movies","type":"movie","title":"استكشاف الأفلام","capabilities":["browse","pagination"],"filters":[
           {"key":"browse_mode","kind":"select","label":"طريقة التصفح","options":[{"value":"sort","label":"الترتيب"},{"value":"genre","label":"النوع الفني"},{"value":"network","label":"الشبكة"}],"discoverPresentation":{"priority":10}},
           {"key":"sort","kind":"select","label":"الترتيب","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20}},
@@ -38,7 +38,7 @@
           {"key":"genre_id","kind":"select","label":"النوع الفني","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20,"role":"genre"}},
           {"key":"network_id","kind":"select","label":"الشبكة","dynamic":true,"dependsOn":["browse_mode"],"options":[],"discoverPresentation":{"priority":20}}
         ],"discoverType":"series","homeFallback":false,"presentation":{"posterShape":"portrait"}},
-        {"id":"discover-anime","type":"anime","title":"استكشاف الأنمي","capabilities":["browse","pagination"],"filters":[
+        {"id":"discover-anime","type":"series","title":"استكشاف الأنمي","capabilities":["browse","pagination"],"filters":[
           {"key":"network_id","kind":"select","label":"قسم الأنمي","dynamic":true,"options":[],"discoverPresentation":{"priority":10}},
           {"key":"year","kind":"select","label":"السنة","dynamic":true,"options":[],"discoverPresentation":{"priority":20}},
           {"key":"sort","kind":"select","label":"الترتيب","options":[{"value":"vide","label":"الكل"},{"value":"created","label":"الأحدث إضافةً"},{"value":"createddes","label":"الأقدم إضافةً"},{"value":"toprated","label":"الأعلى تقييمًا"},{"value":"view","label":"الأكثر مشاهدة"}],"discoverPresentation":{"priority":30}},

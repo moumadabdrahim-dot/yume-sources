@@ -20,14 +20,14 @@ var CATALOGS = {
   "latest-series": { type: "series", route: "series/latestadded", title: "أحدث المسلسلات" },
   "top-rated-series": { type: "series", route: "series/byrating", title: "المسلسلات الأعلى تقييمًا" },
   "most-viewed-series": { type: "series", route: "series/byviews", title: "المسلسلات الأكثر مشاهدة" },
-  // The native app's anime library is the Networks tab's network 7869. Its
-  // records are operationally series, so mapMedia keeps their series identity.
-  "latest-anime": { type: "anime", route: "networks/media/show/7869-vide-created-vide-anime", title: "أحدث الأنمي" }
+  // The native app's anime library is Networks network 7869. Its records are
+  // operationally series, so the API v2 catalog and item types must be series.
+  "latest-anime": { type: "series", library: "anime", route: "networks/media/show/7869-vide-created-vide-anime", title: "أحدث الأنمي" }
 };
 var DISCOVER = {
   "discover-movies": { type: "movie", routeType: "movies", title: "استكشاف الأفلام" },
   "discover-series": { type: "series", routeType: "series", title: "استكشاف المسلسلات" },
-  "discover-anime": { type: "anime", routeType: "animes", title: "استكشاف الأنمي" }
+  "discover-anime": { type: "series", library: "anime", routeType: "animes", title: "استكشاف الأنمي" }
 };
 var SORT_OPTIONS = [
   { value: "latest", label: "الأحدث" },
@@ -273,9 +273,9 @@ function mapMedia(item, expectedType) {
   if (!isObject(item)) return null;
   var sourceType = normalizeType(item.type);
   var type = expectedType || sourceType;
-  // Network 7869 is the source's anime-library membership, not its record
-  // type. The library contains series records; retain that operational type
-  // so details/seasons continue through series/show and series season routes.
+  // Network 7869 is anime-library membership, not the record type. The source
+  // stores these works as series, so keep the operational type for host checks
+  // and series-native details, season, and episode routes.
   if (expectedType && sourceType && sourceType !== expectedType) {
     if (expectedType === "anime" && sourceType === "series") type = "series";
     else return null;
@@ -356,7 +356,7 @@ function pageResult(catalogId, pageValue, rows, expectedType, requestedPage) {
 }
 
 function routeForCatalog(definition, filters) {
-  if (definition.type === "anime") {
+  if (definition.library === "anime") {
     if (Object.keys(filters).some(function (key) {
       return ["network_id", "year", "sort", "genre_id"].indexOf(key) < 0;
     })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime filter");
@@ -535,7 +535,7 @@ async function getCatalogFilters(args) {
   var contentType = text(args.contentType, 30);
   if (contentType && contentType !== definition.type) throw error("EGYWATCH_CATALOG_TYPE_MISMATCH", "Catalog type does not match Egywatch catalog");
   var selected = normalizedFilters(args.selectedFilters);
-  if (definition.type === "anime") {
+  if (definition.library === "anime") {
     return {
       catalogId: catalogId,
       filters: [

@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.9';
+const VERSION = '0.1.0-rc.10';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -83,14 +83,16 @@ test('manifest exposes the seven home catalogs and compatible discovery/search t
   assert.equal(scraper.catalogs.find(row => row.id === 'latest-anime').type, 'series');
   assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').type, 'series');
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
-  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.map(row => row.key), ['network_id', 'year', 'sort', 'genre_id']);
-  assert.notEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].dynamic, true);
-  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].options.map(row => row.value), ['vide', 'created', 'createddes', 'toprated', 'view']);
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.map(row => row.key), ['network_id', 'year', 'sort']);
+  assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory.id, 'anime');
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-series').discoverCategory, { id: 'series', label: 'المسلسلات' });
   for (const id of ['discover-movies', 'discover-series']) {
-    const mode = scraper.catalogs.find(row => row.id === id).filters.find(row => row.key === 'browse_mode');
-    assert.notEqual(mode.dynamic, true);
-    assert.deepEqual(mode.options.map(option => option.value), ['sort', 'genre', 'network']);
+    const catalog = scraper.catalogs.find(row => row.id === id);
+    assert.deepEqual(catalog.filters.map(row => row.key), ['network_id', 'genre_id', 'year', 'sort']);
+    assert.deepEqual(catalog.filters.find(row => row.key === 'sort').options.map(option => option.value), ['created', 'createddes', 'toprated', 'view']);
+    assert.ok(!catalog.filters.some(row => row.key === 'browse_mode'));
   }
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.find(row => row.key === 'sort').options.map(row => row.value), ['created', 'createddes', 'toprated', 'view']);
   assert.deepEqual(scraper.searchGroups.map(group => group.id), ['movies', 'series', 'anime']);
   assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'series');
   for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof loadPlugin().plugin[name], 'function');
@@ -171,50 +173,48 @@ test('home preserves pagination metadata so a 12-item first page can open all re
   assert.ok(result.sections.every(section => section.items.length === 12 && section.hasMore === true && section.nextPage === '2'));
 });
 
-test('discover filters expose source-backed dynamic options while static controls stay in the manifest', async () => {
+test('discover exposes direct dynamic filters and filters networks by native source type', async () => {
   const { plugin, calls } = loadPlugin({
     'genres/list': fixture('genres.json'),
-    'networks/list': fixture('networks.json'),
     'networks/lists': { networks: [
+      { id: 7, name: 'قناة أفلام', type: 'movie' }, { id: 8, name: 'قناة مسلسلات', type: 'serie' },
       { id: 7869, name: 'إنمي', type: 'anime' }, { id: 9262, name: 'إنمي سرفر أنمي العرب', type: 'anime' },
-      { id: 7, name: 'دراما مدبلجة', type: 'modablej' }
+      { id: 9, name: 'دراما مدبلجة', type: 'modablej' }, { id: 10, name: 'أفلام أطفال', type: 'movie-kids' }
     ] }
   });
   const initial = await plugin.getCatalogFilters({ catalogId: 'discover-movies', contentType: 'movie', selectedFilters: {} });
-  assert.deepEqual(plain(initial.filters.map(row => row.key)), ['sort']);
-  assert.equal(initial.filters[0].dynamic, true);
-  const genres = await plugin.getCatalogFilters({ catalogId: 'discover-series', selectedFilters: { browse_mode: 'genre' } });
-  assert.deepEqual(plain(genres.filters.map(row => row.key)), ['genre_id']);
-  assert.deepEqual(plain(genres.filters[0].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
-  const networks = await plugin.getCatalogFilters({ catalogId: 'discover-movies', selectedFilters: { browse_mode: 'network' } });
-  assert.deepEqual(plain(networks.filters.map(row => row.key)), ['network_id']);
-  assert.deepEqual(plain(networks.filters[0].options), [{ value: '7', label: 'قناة تجريبية' }]);
+  assert.deepEqual(plain(initial.filters.map(row => row.key)), ['network_id', 'genre_id', 'year']);
+  assert.ok(initial.filters.every(row => row.dynamic === true));
+  assert.deepEqual(plain(initial.filters[0].options), [{ value: '7', label: 'قناة أفلام' }]);
+  const series = await plugin.getCatalogFilters({ catalogId: 'discover-series', selectedFilters: { genre_id: '18' } });
+  assert.deepEqual(plain(series.filters.map(row => row.key)), ['network_id', 'genre_id', 'year']);
+  assert.deepEqual(plain(series.filters[0].options), [{ value: '8', label: 'قناة مسلسلات' }]);
+  assert.deepEqual(plain(series.filters[1].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
   const anime = await plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'series' });
-  assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year', 'genre_id']);
+  assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year']);
   assert.deepEqual(plain(anime.filters[0].options), [
     { value: '7869', label: 'إنمي' }, { value: '9262', label: 'إنمي سرفر أنمي العرب' }
   ]);
-  assert.equal(anime.filters[1].options[0].value, 'vide');
+  assert.equal(anime.filters[1].options[0].value, String(new Date().getFullYear()));
+  assert.equal(anime.filters[1].options.at(-1).value, '1900');
   await rejectsCode(plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'anime' }), 'EGYWATCH_CATALOG_TYPE_MISMATCH');
-  assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list', 'networks/lists', 'genres/list']);
+  assert.deepEqual(calls.map(call => call.route), ['networks/lists', 'genres/list', 'networks/lists', 'genres/list', 'networks/lists']);
 });
 
-test('all catalog filter responses contain only declared dynamic filters across reload and restored selections', async () => {
+test('dynamic filter responses match declarations across catalog switches, restored selections and retry', async () => {
   const { plugin } = loadPlugin({
     'genres/list': fixture('genres.json'),
-    'networks/list': fixture('networks.json'),
-    'networks/lists': { networks: [{ id: 7869, name: 'إنمي', type: 'anime' }] }
+    'networks/lists': { networks: [{ id: 7869, name: 'إنمي', type: 'anime' }, { id: 4, name: 'أ', type: 'movie' }, { id: 5, name: 'ب', type: 'serie' }] }
   });
   const requests = [
     ['discover-movies', {}],
-    ['discover-movies', { browse_mode: 'sort' }],
-    ['discover-movies', { browse_mode: 'genre' }],
-    ['discover-series', { browse_mode: 'network' }],
+    ['discover-movies', { genre_id: '18', year: '2024', sort: 'created' }],
+    ['discover-series', { network_id: '5', year: '2023', sort: 'view' }],
     ['discover-anime', {}],
-    ['discover-anime', { network_id: '7869', year: '2024', genre_id: '18' }],
+    ['discover-anime', { network_id: '7869', year: '2024', sort: 'created' }],
     // Repeated calls model leaving Discover and restoring the same selections, then retrying.
-    ['discover-series', { browse_mode: 'genre' }],
-    ['discover-anime', { network_id: '7869', year: '2024', genre_id: '18' }]
+    ['discover-series', { genre_id: '18' }],
+    ['discover-anime', { network_id: '7869', year: '2024' }]
   ];
   for (const [catalogId, selectedFilters] of requests) {
     const catalog = scraper.catalogs.find(row => row.id === catalogId);
@@ -229,10 +229,7 @@ test('all catalog filter responses contain only declared dynamic filters across 
       assert.ok(Array.isArray(filter.options));
       assert.ok(filter.options.every(option => typeof option.value === 'string' && typeof option.label === 'string'));
     }
-    if (catalogId === 'discover-movies' || catalogId === 'discover-series') {
-      assert.ok(!result.filters.some(row => row.key === 'browse_mode'));
-    }
-    if (catalogId === 'discover-anime') assert.ok(!result.filters.some(row => row.key === 'sort'));
+    assert.ok(!result.filters.some(row => row.key === 'browse_mode' || row.key === 'sort'));
   }
 });
 
@@ -240,8 +237,8 @@ test('anime catalog defaults to source network 7869 and preserves series operati
   const animePage1 = page([{ id: 20109, type: 'serie', name: 'One Piece', subtitle: 'إنمي : سرفر أنمي العرب' }], 1, 290);
   const animePage2 = page([{ id: 20108, type: 'serie', name: 'Naruto', subtitle: 'إنمي : سرفر أنمي العرب' }], 2, 290);
   const { plugin, calls } = loadPlugin({
-    'networks/media/show/7869?page=1': animePage1,
-    'networks/media/show/7869?page=2': animePage2,
+    'networks/media/show/7869-vide-created-vide-anime?page=1': animePage1,
+    'networks/media/show/7869-vide-created-vide-anime?page=2': animePage2,
     'series/show/20109': { id: 20109, type: 'series', name: 'One Piece', seasons: [] }
   });
   const first = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'series' });
@@ -253,7 +250,7 @@ test('anime catalog defaults to source network 7869 and preserves series operati
   assert.equal(second.items[0].nativeId, 'egywatch:series:20108');
   const details = await plugin.getDetails({ id: first.items[0].nativeId });
   assert.equal(details.type, 'series');
-  assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869?page=1', 'networks/media/show/7869?page=2', 'series/show/20109']);
+  assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869-vide-created-vide-anime?page=1', 'networks/media/show/7869-vide-created-vide-anime?page=2', 'series/show/20109']);
 });
 
 test('anime library cards satisfy the host v2 type contract and remain detail-navigable', async () => {
@@ -281,21 +278,40 @@ test('anime library cards satisfy the host v2 type contract and remain detail-na
   assert.equal(details.nativeId, 'egywatch:series:20109');
 });
 
-test('anime discovery composes network, year, source sort and genre using the native filter tuple', async () => {
+test('movies and series use complete libraries by default and compose all supported native filters', async () => {
   const result = page([{ id: 9, title: 'شبكة/نوع' }]);
   const { plugin, calls } = loadPlugin({
-    'movies/byrating?page=1': result,
-    'genres/series/show/18?page=1': result,
-    'networks/media/show/7869-2024-created-12-anime?page=1': result
+    'genres/movies/all?page=1': result,
+    'genres/series/all?page=1': result,
+    'networks/media/show/vide-2024-vide-vide-movie?page=1': result,
+    'networks/media/show/vide-vide-created-vide-movie?page=1': result,
+    'networks/media/show/55-2024-createddes-18-movie?page=1': result,
+    'networks/media/show/55-vide-vide-vide-movie?page=1': result,
+    'networks/media/show/vide-vide-vide-28-movie?page=1': result,
+    'networks/media/show/vide-vide-toprated-18-serie?page=1': result,
+    'networks/media/show/vide-vide-view-vide-serie?page=1': result
   });
-  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'sort', sort: 'rating' } });
-  await plugin.getCatalog({ catalogId: 'discover-series', filters: { browse_mode: 'genre', genre_id: '18' } });
-  await plugin.getCatalog({ catalogId: 'discover-anime', filters: { network_id: '7869', year: '2024', sort: 'created', genre_id: '12' } });
-  assert.deepEqual(calls.map(call => call.route), ['movies/byrating?page=1', 'genres/series/show/18?page=1', 'networks/media/show/7869-2024-created-12-anime?page=1']);
-  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'genre', sort: 'latest', genre_id: '18' } }), 'EGYWATCH_FILTER_CONFLICT');
-  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { year: '2024' } }), 'EGYWATCH_INVALID_FILTER');
-  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-anime', filters: { sort: 'latest' } }), 'EGYWATCH_INVALID_FILTER');
-  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-anime', filters: { browse_mode: 'network', network_id: '7869' } }), 'EGYWATCH_INVALID_FILTER');
+  await plugin.getCatalog({ catalogId: 'discover-movies' });
+  await plugin.getCatalog({ catalogId: 'discover-series' });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { year: '2024' } });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { network_id: '55', genre_id: '18', year: '2024', sort: 'createddes' } });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { sort: 'created' } });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { network_id: '55' } });
+  await plugin.getCatalog({ catalogId: 'discover-movies', filters: { genre_id: '28' } });
+  await plugin.getCatalog({ catalogId: 'discover-series', filters: { genre_id: '18', sort: 'toprated' } });
+  await plugin.getCatalog({ catalogId: 'discover-series', filters: { sort: 'view' } });
+  assert.deepEqual(calls.map(call => call.route), [
+    'genres/movies/all?page=1', 'genres/series/all?page=1',
+    'networks/media/show/vide-2024-vide-vide-movie?page=1', 'networks/media/show/55-2024-createddes-18-movie?page=1', 'networks/media/show/vide-vide-created-vide-movie?page=1',
+    'networks/media/show/55-vide-vide-vide-movie?page=1', 'networks/media/show/vide-vide-vide-28-movie?page=1',
+    'networks/media/show/vide-vide-toprated-18-serie?page=1', 'networks/media/show/vide-vide-view-vide-serie?page=1'
+  ]);
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'genre' } }), 'EGYWATCH_INVALID_FILTER');
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { year: '1800' } }), 'EGYWATCH_INVALID_FILTER');
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-anime', filters: { genre_id: '18' } }), 'EGYWATCH_INVALID_FILTER');
+  const anime = loadPlugin({ 'networks/media/show/7869-2024-created-vide-anime?page=1': result });
+  await anime.plugin.getCatalog({ catalogId: 'discover-anime', filters: { network_id: '7869', year: '2024', sort: 'created' } });
+  assert.equal(anime.calls[0].route, 'networks/media/show/7869-2024-created-vide-anime?page=1');
 });
 
 test('search maps Arabic and English queries into the requested typed group', async () => {

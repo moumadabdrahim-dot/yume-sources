@@ -29,16 +29,7 @@ var DISCOVER = {
   "discover-series": { type: "series", routeType: "series", title: "استكشاف المسلسلات" },
   "discover-anime": { type: "series", library: "anime", routeType: "animes", title: "استكشاف الأنمي" }
 };
-var SORT_OPTIONS = [
-  { value: "latest", label: "الأحدث" },
-  { value: "rating", label: "الأعلى تقييمًا" },
-  { value: "views", label: "الأكثر مشاهدة" }
-];
-var MODE_OPTIONS = [
-  { value: "sort", label: "الترتيب" },
-  { value: "genre", label: "النوع الفني" },
-  { value: "network", label: "الشبكة" }
-];
+var SORT_VALUES = ["vide", "created", "createddes", "toprated", "view"];
 
 function error(code, message) {
   var value = new Error(message || code);
@@ -248,6 +239,12 @@ function sourceTitleAliases(item) {
   return values;
 }
 
+function isSupportedYear(value) {
+  if (!/^(?:19|20|21)[0-9]{2}$/.test(value)) return false;
+  var year = Number(value);
+  return year >= 1900 && year <= new Date().getFullYear();
+}
+
 function alternateTitles(item, title) {
   var titleKey = title.toLowerCase();
   return sourceTitleAliases(item).filter(function (value) { return value.toLowerCase() !== titleKey; });
@@ -356,51 +353,42 @@ function pageResult(catalogId, pageValue, rows, expectedType, requestedPage) {
 }
 
 function routeForCatalog(definition, filters) {
+  var networkId;
+  var year;
+  var sort;
+  var genreId;
+  var type;
   if (definition.library === "anime") {
     if (Object.keys(filters).some(function (key) {
-      return ["network_id", "year", "sort", "genre_id"].indexOf(key) < 0;
+      return ["network_id", "year", "sort"].indexOf(key) < 0;
     })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime filter");
-    if (!Object.keys(filters).length) return "networks/media/show/7869";
-    var networkId = positiveInteger(filters.network_id) || 7869;
-    var year = filters.year || "vide";
-    if (year !== "vide" && !/^(?:19|20|21)[0-9]{2}$/.test(year)) {
-      throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime year");
-    }
-    var sort = filters.sort || "vide";
-    if (["vide", "created", "createddes", "toprated", "view"].indexOf(sort) < 0) {
-      throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime sort option");
-    }
-    var genreId = filters.genre_id ? positiveInteger(filters.genre_id) : null;
-    if (filters.genre_id && !genreId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime genre");
-    return "networks/media/show/" + networkId + "-" + year + "-" + sort + "-" + (genreId || "vide") + "-anime";
+    if (!Object.keys(filters).length) return "networks/media/show/7869-vide-created-vide-anime";
+    networkId = positiveInteger(filters.network_id) || 7869;
+    year = filters.year || "vide";
+    if (year !== "vide" && !isSupportedYear(year)) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime year");
+    sort = filters.sort || "vide";
+    if (SORT_VALUES.indexOf(sort) < 0) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime sort option");
+    return "networks/media/show/" + networkId + "-" + year + "-" + sort + "-vide-anime";
   }
-  var mode = text(filters.browse_mode, 20) || "sort";
-  if (filters.year) throw error("EGYWATCH_INVALID_FILTER", "Year filtering is only supported for Egywatch anime");
-  var sort = text(filters.sort, 20) || "latest";
-  if (mode === "sort") {
-    if (filters.genre_id || filters.network_id) throw error("EGYWATCH_FILTER_CONFLICT", "Choose one Egywatch browse mode");
-    var suffix = sort === "rating" ? "byrating" : sort === "views" ? "byviews" : sort === "latest" ? "latestadded" : null;
-    if (!suffix) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch sort option");
-    return definition.routeType + "/" + suffix;
+  if (Object.keys(filters).some(function (key) { return ["network_id", "year", "sort", "genre_id"].indexOf(key) < 0; })) {
+    throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch filter");
   }
-  if (mode === "genre") {
-    if (filters.sort || filters.network_id) throw error("EGYWATCH_FILTER_CONFLICT", "Genre browsing cannot be combined with sort or network");
-    var genreId = positiveInteger(filters.genre_id);
-    if (!genreId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch genre");
-    return "genres/" + definition.routeType + "/show/" + genreId;
-  }
-  if (mode === "network") {
-    if (filters.sort || filters.genre_id) throw error("EGYWATCH_FILTER_CONFLICT", "Network browsing cannot be combined with sort or genre");
-    var networkId = positiveInteger(filters.network_id);
-    if (!networkId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch network");
-    return "networks/media/show/" + networkId;
-  }
-  throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch browse mode");
+  networkId = filters.network_id ? positiveInteger(filters.network_id) : null;
+  if (filters.network_id && !networkId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch network");
+  year = filters.year || "vide";
+  if (year !== "vide" && !isSupportedYear(year)) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch year");
+  sort = filters.sort || "vide";
+  if (SORT_VALUES.indexOf(sort) < 0) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch sort option");
+  genreId = filters.genre_id ? positiveInteger(filters.genre_id) : null;
+  if (filters.genre_id && !genreId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch genre");
+  type = definition.routeType === "movies" ? "movie" : "serie";
+  if (!networkId && year === "vide" && sort === "vide" && !genreId) return "genres/" + definition.routeType + "/all";
+  return "networks/media/show/" + (networkId || "vide") + "-" + year + "-" + sort + "-" + (genreId || "vide") + "-" + type;
 }
 
 function normalizedFilters(value) {
   if (!isObject(value)) return {};
-  var allowed = { browse_mode: true, sort: true, genre_id: true, network_id: true, year: true };
+  var allowed = { sort: true, genre_id: true, network_id: true, year: true };
   Object.keys(value).forEach(function (key) {
     if (!allowed[key]) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch filter");
   });
@@ -475,6 +463,12 @@ function filterDescriptor(key, label, options, priority, dependsOn, role) {
 }
 
 async function genreOptions(routeType) {
+  // The native app's genres/list endpoint returns its shared genresPlayer list for
+  // movies and series. It carries no per-type discriminator; anime IDs are not
+  // exposed until the composite anime route proves support, so keep anime out.
+  if (routeType !== "movies" && routeType !== "series") {
+    throw error("EGYWATCH_UNSUPPORTED_GENRE_LIBRARY", "Egywatch genres are not validated for this library");
+  }
   var raw = await requestJson("genres/list");
   var rows = arrayField(raw, ["genres", "data"]);
   var seen = Object.create(null);
@@ -488,18 +482,18 @@ async function genreOptions(routeType) {
   }).filter(Boolean).slice(0, 300);
 }
 
-async function networkOptions() {
-  var raw = await requestJson("networks/list");
+async function networkOptions(expectedType) {
+  var raw = await requestJson("networks/lists");
   var rows = arrayField(raw, ["networks", "data"]);
   var seen = Object.create(null);
   return rows.map(function (row) {
-    if (!isObject(row)) return null;
+    if (!isObject(row) || text(row.type, 40).toLowerCase() !== expectedType) return null;
     var id = positiveInteger(row.id);
     var label = text(row.name, 120);
     if (!id || !label || seen[String(id)]) return null;
     seen[String(id)] = true;
     return { value: String(id), label: label };
-  }).filter(Boolean).slice(0, 100);
+  }).filter(Boolean);
 }
 
 async function animeNetworkOptions() {
@@ -513,11 +507,11 @@ async function animeNetworkOptions() {
     if (!id || !label || seen[String(id)]) return null;
     seen[String(id)] = true;
     return { value: String(id), label: label };
-  }).filter(Boolean).slice(0, 100);
+  }).filter(Boolean);
 }
 
-function animeYearOptions() {
-  var options = [{ value: "vide", label: "كل السنوات" }];
+function yearOptions() {
+  var options = [];
   for (var year = new Date().getFullYear(); year >= 1900; year -= 1) {
     options.push({ value: String(year), label: String(year) });
   }
@@ -536,26 +530,24 @@ async function getCatalogFilters(args) {
   if (contentType && contentType !== definition.type) throw error("EGYWATCH_CATALOG_TYPE_MISMATCH", "Catalog type does not match Egywatch catalog");
   var selected = normalizedFilters(args.selectedFilters);
   if (definition.library === "anime") {
+    if (Object.keys(selected).some(function (key) { return ["network_id", "year", "sort"].indexOf(key) < 0; })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime filter");
     return {
       catalogId: catalogId,
       filters: [
-        filterDescriptor("network_id", "قسم الأنمي", await animeNetworkOptions(), 10, [], null),
-        filterDescriptor("year", "السنة", animeYearOptions(), 20, [], null),
-        filterDescriptor("genre_id", "النوع الفني", await genreOptions(definition.routeType), 40, [], "genre")
+        filterDescriptor("network_id", "القسم", await animeNetworkOptions(), 10, [], null),
+        filterDescriptor("year", "السنة", yearOptions(), 20, [], null),
       ]
     };
   }
-  var filters = [];
-  if (!selected.browse_mode || selected.browse_mode === "sort") {
-    filters.push(filterDescriptor("sort", "الترتيب", SORT_OPTIONS, 20, ["browse_mode"], null));
-  } else if (selected.browse_mode === "genre") {
-    filters.push(filterDescriptor("genre_id", "النوع الفني", await genreOptions(definition.routeType), 20, ["browse_mode"], "genre"));
-  } else if (selected.browse_mode === "network") {
-    filters.push(filterDescriptor("network_id", "الشبكة", await networkOptions(), 20, ["browse_mode"], null));
-  } else {
-    throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch browse mode");
-  }
-  return { catalogId: catalogId, filters: filters };
+  if (Object.keys(selected).some(function (key) { return ["network_id", "year", "sort", "genre_id"].indexOf(key) < 0; })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch filter");
+  return {
+    catalogId: catalogId,
+    filters: [
+      filterDescriptor("network_id", "القسم", await networkOptions(definition.routeType === "movies" ? "movie" : "serie"), 10, [], null),
+      filterDescriptor("genre_id", "النوع الفني", await genreOptions(definition.routeType), 20, [], "genre"),
+      filterDescriptor("year", "السنة", yearOptions(), 30, [], null)
+    ]
+  };
 }
 
 function searchGroupType(groupId) {

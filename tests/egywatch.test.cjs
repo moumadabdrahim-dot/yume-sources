@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.8';
+const VERSION = '0.1.0-rc.9';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -84,7 +84,13 @@ test('manifest exposes the seven home catalogs and compatible discovery/search t
   assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').type, 'series');
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.map(row => row.key), ['network_id', 'year', 'sort', 'genre_id']);
+  assert.notEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].dynamic, true);
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].options.map(row => row.value), ['vide', 'created', 'createddes', 'toprated', 'view']);
+  for (const id of ['discover-movies', 'discover-series']) {
+    const mode = scraper.catalogs.find(row => row.id === id).filters.find(row => row.key === 'browse_mode');
+    assert.notEqual(mode.dynamic, true);
+    assert.deepEqual(mode.options.map(option => option.value), ['sort', 'genre', 'network']);
+  }
   assert.deepEqual(scraper.searchGroups.map(group => group.id), ['movies', 'series', 'anime']);
   assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'series');
   for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof loadPlugin().plugin[name], 'function');
@@ -165,7 +171,7 @@ test('home preserves pagination metadata so a 12-item first page can open all re
   assert.ok(result.sections.every(section => section.items.length === 12 && section.hasMore === true && section.nextPage === '2'));
 });
 
-test('discover filters expose source-backed combined anime options without changing other modes', async () => {
+test('discover filters expose source-backed dynamic options while static controls stay in the manifest', async () => {
   const { plugin, calls } = loadPlugin({
     'genres/list': fixture('genres.json'),
     'networks/list': fixture('networks.json'),
@@ -175,20 +181,59 @@ test('discover filters expose source-backed combined anime options without chang
     ] }
   });
   const initial = await plugin.getCatalogFilters({ catalogId: 'discover-movies', contentType: 'movie', selectedFilters: {} });
-  assert.deepEqual(plain(initial.filters.map(row => row.key)), ['browse_mode', 'sort']);
+  assert.deepEqual(plain(initial.filters.map(row => row.key)), ['sort']);
+  assert.equal(initial.filters[0].dynamic, true);
   const genres = await plugin.getCatalogFilters({ catalogId: 'discover-series', selectedFilters: { browse_mode: 'genre' } });
-  assert.deepEqual(plain(genres.filters[1].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
+  assert.deepEqual(plain(genres.filters.map(row => row.key)), ['genre_id']);
+  assert.deepEqual(plain(genres.filters[0].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
   const networks = await plugin.getCatalogFilters({ catalogId: 'discover-movies', selectedFilters: { browse_mode: 'network' } });
-  assert.deepEqual(plain(networks.filters[1].options), [{ value: '7', label: 'قناة تجريبية' }]);
+  assert.deepEqual(plain(networks.filters.map(row => row.key)), ['network_id']);
+  assert.deepEqual(plain(networks.filters[0].options), [{ value: '7', label: 'قناة تجريبية' }]);
   const anime = await plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'series' });
-  assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year', 'sort', 'genre_id']);
+  assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year', 'genre_id']);
   assert.deepEqual(plain(anime.filters[0].options), [
     { value: '7869', label: 'إنمي' }, { value: '9262', label: 'إنمي سرفر أنمي العرب' }
   ]);
   assert.equal(anime.filters[1].options[0].value, 'vide');
-  assert.deepEqual(plain(anime.filters[2].options.map(row => row.value)), ['vide', 'created', 'createddes', 'toprated', 'view']);
   await rejectsCode(plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'anime' }), 'EGYWATCH_CATALOG_TYPE_MISMATCH');
   assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list', 'networks/lists', 'genres/list']);
+});
+
+test('all catalog filter responses contain only declared dynamic filters across reload and restored selections', async () => {
+  const { plugin } = loadPlugin({
+    'genres/list': fixture('genres.json'),
+    'networks/list': fixture('networks.json'),
+    'networks/lists': { networks: [{ id: 7869, name: 'إنمي', type: 'anime' }] }
+  });
+  const requests = [
+    ['discover-movies', {}],
+    ['discover-movies', { browse_mode: 'sort' }],
+    ['discover-movies', { browse_mode: 'genre' }],
+    ['discover-series', { browse_mode: 'network' }],
+    ['discover-anime', {}],
+    ['discover-anime', { network_id: '7869', year: '2024', genre_id: '18' }],
+    // Repeated calls model leaving Discover and restoring the same selections, then retrying.
+    ['discover-series', { browse_mode: 'genre' }],
+    ['discover-anime', { network_id: '7869', year: '2024', genre_id: '18' }]
+  ];
+  for (const [catalogId, selectedFilters] of requests) {
+    const catalog = scraper.catalogs.find(row => row.id === catalogId);
+    const result = await plugin.getCatalogFilters({ catalogId, contentType: catalog.type, selectedFilters });
+    assert.equal(result.catalogId, catalogId);
+    for (const filter of plain(result.filters)) {
+      const declared = catalog.filters.find(row => row.key === filter.key);
+      assert.ok(declared, `${catalogId}: undeclared filter ${filter.key}`);
+      assert.equal(declared.dynamic, true, `${catalogId}: ${filter.key} must be declared dynamic`);
+      assert.equal(filter.dynamic, true);
+      assert.equal(filter.kind, 'select');
+      assert.ok(Array.isArray(filter.options));
+      assert.ok(filter.options.every(option => typeof option.value === 'string' && typeof option.label === 'string'));
+    }
+    if (catalogId === 'discover-movies' || catalogId === 'discover-series') {
+      assert.ok(!result.filters.some(row => row.key === 'browse_mode'));
+    }
+    if (catalogId === 'discover-anime') assert.ok(!result.filters.some(row => row.key === 'sort'));
+  }
 });
 
 test('anime catalog defaults to source network 7869 and preserves series operational identity across pagination', async () => {

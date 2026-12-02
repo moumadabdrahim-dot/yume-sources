@@ -467,7 +467,7 @@ async function getCatalog(args) {
 }
 
 function filterDescriptor(key, label, options, priority, dependsOn, role) {
-  var filter = { key: key, kind: "select", label: label, required: false, options: options || [], dynamic: false };
+  var filter = { key: key, kind: "select", label: label, required: false, options: options || [], dynamic: true };
   if (dependsOn && dependsOn.length) filter.dependsOn = dependsOn;
   filter.discoverPresentation = { priority: priority };
   if (role) filter.discoverPresentation.role = role;
@@ -541,18 +541,11 @@ async function getCatalogFilters(args) {
       filters: [
         filterDescriptor("network_id", "قسم الأنمي", await animeNetworkOptions(), 10, [], null),
         filterDescriptor("year", "السنة", animeYearOptions(), 20, [], null),
-        filterDescriptor("sort", "الترتيب", [
-          { value: "vide", label: "الكل" },
-          { value: "created", label: "الأحدث إضافةً" },
-          { value: "createddes", label: "الأقدم إضافةً" },
-          { value: "toprated", label: "الأعلى تقييمًا" },
-          { value: "view", label: "الأكثر مشاهدة" }
-        ], 30, [], null),
         filterDescriptor("genre_id", "النوع الفني", await genreOptions(definition.routeType), 40, [], "genre")
       ]
     };
   }
-  var filters = [filterDescriptor("browse_mode", "طريقة التصفح", MODE_OPTIONS, 10, [], null)];
+  var filters = [];
   if (!selected.browse_mode || selected.browse_mode === "sort") {
     filters.push(filterDescriptor("sort", "الترتيب", SORT_OPTIONS, 20, ["browse_mode"], null));
   } else if (selected.browse_mode === "genre") {

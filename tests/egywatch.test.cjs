@@ -237,8 +237,8 @@ test('anime catalog defaults to source network 7869 and preserves series operati
   const animePage1 = page([{ id: 20109, type: 'serie', name: 'One Piece', subtitle: 'إنمي : سرفر أنمي العرب' }], 1, 290);
   const animePage2 = page([{ id: 20108, type: 'serie', name: 'Naruto', subtitle: 'إنمي : سرفر أنمي العرب' }], 2, 290);
   const { plugin, calls } = loadPlugin({
-    'networks/media/show/7869-vide-created-vide-anime?page=1': animePage1,
-    'networks/media/show/7869-vide-created-vide-anime?page=2': animePage2,
+    'networks/media/show/7869?page=1': animePage1,
+    'networks/media/show/7869?page=2': animePage2,
     'series/show/20109': { id: 20109, type: 'series', name: 'One Piece', seasons: [] }
   });
   const first = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'series' });
@@ -250,7 +250,7 @@ test('anime catalog defaults to source network 7869 and preserves series operati
   assert.equal(second.items[0].nativeId, 'egywatch:series:20108');
   const details = await plugin.getDetails({ id: first.items[0].nativeId });
   assert.equal(details.type, 'series');
-  assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869-vide-created-vide-anime?page=1', 'networks/media/show/7869-vide-created-vide-anime?page=2', 'series/show/20109']);
+  assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869?page=1', 'networks/media/show/7869?page=2', 'series/show/20109']);
 });
 
 test('anime library cards satisfy the host v2 type contract and remain detail-navigable', async () => {

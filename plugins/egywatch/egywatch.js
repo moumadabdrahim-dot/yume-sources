@@ -362,7 +362,7 @@ function routeForCatalog(definition, filters) {
     if (Object.keys(filters).some(function (key) {
       return ["network_id", "year", "sort"].indexOf(key) < 0;
     })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime filter");
-    if (!Object.keys(filters).length) return "networks/media/show/7869-vide-created-vide-anime";
+    if (!Object.keys(filters).length) return "networks/media/show/7869";
     networkId = positiveInteger(filters.network_id) || 7869;
     year = filters.year || "vide";
     if (year !== "vide" && !isSupportedYear(year)) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime year");

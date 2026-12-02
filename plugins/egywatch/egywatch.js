@@ -8,6 +8,9 @@ var API_BASES = [
 var API_CODE = "p2lbgWkFrykA4QyUmpHihzmc5BNzIABq";
 var MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 var MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
+var ANIME3RB_BASE = "https://anime3rb.com";
+var MAX_ANIME3RB_PAGE_BYTES = 4 * 1024 * 1024;
+var MAX_ANIME3RB_PAGE_CHARS = 4 * 1024 * 1024;
 var MAX_CATALOG_PAGES = 5000;
 var MAX_SEASON_PAGES = 100;
 var MAX_SEASONS = 80;
@@ -838,7 +841,7 @@ function rowUrl(row) {
 
 function playableRow(row) {
   if (!isObject(row) || !positiveInteger(row.id)) return false;
-  if (truthyFlag(row.downloadonly) || truthyFlag(row.linkpremuim) || truthyFlag(row.premium)) return false;
+  if (truthyFlag(row.downloadonly) || truthyFlag(row.linkpremuim) || truthyFlag(row.premuim) || truthyFlag(row.premium)) return false;
   if (truthyFlag(row.drm) || truthyFlag(row.youtubelink)) return false;
   if (row.status !== undefined && !truthyFlag(row.status)) return false;
   return !!rowUrl(row);
@@ -934,7 +937,7 @@ function mapExtractedStreams(payload, identity, title, quality, subtitles) {
   }).filter(Boolean);
 }
 
-async function extractSelectedSource(identity, url, headers, title, quality, subtitles, sourceId, sourceName) {
+async function extractSelectedSource(identity, url, headers, title, quality, subtitles, sourceId, sourceName, referrer) {
   var bridge = typeof globalThis !== "undefined" && globalThis.__yume_extract_v1;
   if (typeof bridge !== "function") {
     throw error("EGYWATCH_EXTRACTOR_UNAVAILABLE", "YumeTV media verification is unavailable");
@@ -948,7 +951,8 @@ async function extractSelectedSource(identity, url, headers, title, quality, sub
     timeoutMs: 20000,
     perAttemptTimeoutMs: 6000
   };
-  if (headers.Referer) request.referrer = headers.Referer;
+  if (referrer) request.referrer = referrer;
+  else if (headers.Referer) request.referrer = headers.Referer;
   var raw;
   try {
     raw = await bridge(JSON.stringify(request));
@@ -964,6 +968,83 @@ async function extractSelectedSource(identity, url, headers, title, quality, sub
   var streams = mapExtractedStreams(payload, identity, title, quality, subtitles);
   if (!streams.length) throw error("EGYWATCH_NO_PLAYABLE_STREAM", "YumeTV did not verify a playable media source");
   return streams;
+}
+
+function anime3rbEpisodePageUrl(value) {
+  var url = safePublicUrl(value);
+  return url && /^https:\/\/anime3rb\.com\/episode\/[a-z0-9][a-z0-9-]{0,199}\/[a-z0-9][a-z0-9-]{0,95}$/i.test(url)
+    ? url : "";
+}
+
+function isAnime3rbHostUrl(value) {
+  var url = safePublicUrl(value);
+  return !!url && /^https:\/\/anime3rb\.com(?:\/|$)/i.test(url);
+}
+
+function anime3rbPlayerUrl(html) {
+  var body = typeof html === "string" ? html : "";
+  var match = /&quot;video_url&quot;:&quot;([\s\S]{1,12000}?)&quot;/i.exec(body) ||
+    /"video_url"\s*:\s*"([^"\n]{1,12000})"/i.exec(body);
+  if (!match) return "";
+  var raw = match[1]
+    .replace(/\\\//g, "/")
+    .replace(/\\u0026/gi, "&")
+    .replace(/&amp;/gi, "&")
+    .replace(/&#0*38;/gi, "&")
+    .replace(/&#x0*26;/gi, "&");
+  var url = safePublicUrl(raw);
+  if (!url) return "";
+  var player = /^https:\/\/video\.vid3rb\.com\/player\/[a-z0-9-]{1,200}\?([^#\s]{1,8000})$/i.exec(url);
+  if (!player || !/(?:^|&)token=[^&#\s]{1,2048}(?:&|$)/i.test(player[1]) ||
+      !/(?:^|&)expires=[0-9]{1,16}(?:&|$)/i.test(player[1])) return "";
+  return url;
+}
+
+async function prepareAnime3rbPlayer(url, headers) {
+  var episodePage = anime3rbEpisodePageUrl(url);
+  if (!episodePage) throw error("EGYWATCH_ANIME3RB_SOURCE_INVALID", "Egywatch Anime3rb source page is invalid");
+  var pageHeaders = { Accept: "text/html,application/xhtml+xml", Referer: ANIME3RB_BASE + "/" };
+  Object.keys(headers || {}).forEach(function (key) { pageHeaders[key] = headers[key]; });
+  if (!pageHeaders.Referer) pageHeaders.Referer = ANIME3RB_BASE + "/";
+  var response;
+  try {
+    response = await fetch(episodePage, {
+      method: "GET",
+      headers: pageHeaders,
+      timeoutMs: 6000,
+      maxResponseBytes: MAX_ANIME3RB_PAGE_BYTES
+    });
+  } catch (_) {
+    throw error("EGYWATCH_ANIME3RB_PAGE_NETWORK_FAILED", "Egywatch Anime3rb episode page request failed");
+  }
+  if (!response || typeof response.text !== "function") {
+    throw error("EGYWATCH_ANIME3RB_PAGE_INVALID", "Egywatch Anime3rb episode page response is invalid");
+  }
+  if (!response.ok) {
+    throw error("EGYWATCH_ANIME3RB_PAGE_HTTP_" + String(response.status || 0), "Egywatch Anime3rb episode page request was refused");
+  }
+  var contentType = response.headers && typeof response.headers.get === "function"
+    ? text(response.headers.get("content-type"), 120).toLowerCase() : "";
+  if (contentType && contentType.indexOf("html") < 0) {
+    throw error("EGYWATCH_ANIME3RB_PAGE_INVALID", "Egywatch Anime3rb response is not an HTML episode page");
+  }
+  var html;
+  try { html = await response.text(); }
+  catch (_) { throw error("EGYWATCH_ANIME3RB_PAGE_INVALID", "Egywatch Anime3rb episode page could not be read"); }
+  if (typeof html !== "string" || !html.trim()) {
+    throw error("EGYWATCH_ANIME3RB_PAGE_INVALID", "Egywatch Anime3rb episode page is empty");
+  }
+  if (html.slice(-"\n...[truncated]".length) === "\n...[truncated]") {
+    throw error("EGYWATCH_ANIME3RB_PAGE_TRUNCATED", "Egywatch Anime3rb episode page was truncated");
+  }
+  if (html.length > MAX_ANIME3RB_PAGE_CHARS) {
+    throw error("EGYWATCH_ANIME3RB_PAGE_TOO_LARGE", "Egywatch Anime3rb episode page exceeded its response limit");
+  }
+  var playerUrl = anime3rbPlayerUrl(html);
+  if (!playerUrl) {
+    throw error("EGYWATCH_ANIME3RB_PLAYER_URL_MISSING", "Egywatch Anime3rb episode page has no valid Vid3rb player URL");
+  }
+  return { url: playerUrl, referrer: episodePage };
 }
 
 function mapStreamOptions(identity, rows) {
@@ -1033,15 +1114,27 @@ async function resolveStreamOption(args) {
   var label = text(selected.video_name, 100) || "Egywatch";
   var quality = qualityLabel(selected);
   var subtitles = publicSubtitles(source.parent && (source.parent.substitles || source.parent.subtitles));
+  var extractorUrl = url;
+  var extractorReferrer = null;
+  if (isAnime3rbHostUrl(url)) {
+    if (!anime3rbEpisodePageUrl(url)) {
+      throw error("EGYWATCH_ANIME3RB_SOURCE_INVALID", "Egywatch Anime3rb source page path is not supported");
+    }
+    var prepared = await prepareAnime3rbPlayer(url, headers.headers);
+    extractorUrl = prepared.url;
+    extractorReferrer = prepared.referrer;
+    if (!headers.headers.Referer) headers.headers.Referer = ANIME3RB_BASE + "/";
+  }
   var streams = await extractSelectedSource(
     identity,
-    url,
+    extractorUrl,
     headers.headers,
     label,
     quality,
     subtitles,
     "row:" + String(selection.videoId),
-    text(selected.server, 100) || label
+    text(selected.server, 100) || label,
+    extractorReferrer
   );
   var language = text(selected.lang, 40);
   if (language) streams.forEach(function (stream) { stream.language = language; });
@@ -1068,6 +1161,9 @@ if (typeof globalThis !== "undefined" && globalThis.__YUME_EGYWATCH_TESTING__ &&
     nativeId: nativeId,
     parseStreamToken: parseStreamToken,
     safePublicUrl: safePublicUrl,
+    anime3rbEpisodePageUrl: anime3rbEpisodePageUrl,
+    isAnime3rbHostUrl: isAnime3rbHostUrl,
+    anime3rbPlayerUrl: anime3rbPlayerUrl,
     imageUrl: imageUrl,
     routeForCatalog: routeForCatalog
   }

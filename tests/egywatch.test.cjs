@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.10';
+const VERSION = '0.1.0-rc.11';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -42,6 +42,16 @@ function loadPlugin(routes = {}, options = {}) {
     module: { exports: {} }, JSON, encodeURIComponent, decodeURIComponent,
     __YUME_EGYWATCH_TESTING__: true,
     fetch: async (url, init) => {
+      const requestUrl = new URL(String(url));
+      if (requestUrl.hostname === 'anime3rb.com') {
+        calls.push({ route: requestUrl.href, init });
+        const entry = options.pages && options.pages[requestUrl.href];
+        if (entry instanceof Error) throw entry;
+        if (typeof entry === 'function') return entry(requestUrl.href, init);
+        if (entry === undefined) return response('', 404, 'text/html');
+        if (entry && entry.__http) return response(entry.body, entry.status, entry.contentType || 'text/html');
+        return response(entry, 200, 'text/html');
+      }
       const route = routeOf(String(url));
       calls.push({ route, init });
       const entry = routes[route];
@@ -65,6 +75,19 @@ function loadPlugin(routes = {}, options = {}) {
 
 function page(rows, current = 1, last = 1) {
   return { current_page: current, last_page: last, per_page: rows.length || 12, total: rows.length, data: rows };
+}
+function animeEpisodeUrl(slug = 'one-piece', episode = 1) { return `https://anime3rb.com/episode/${slug}/${episode}`; }
+function animeEpisodePage(playerUrl = 'https://video.vid3rb.com/player/episode-1?token=redacted&expires=1999999999') {
+  return `<div wire:snapshot="&quot;video_url&quot;:&quot;${playerUrl.replace(/\//g, '\\/').replace(/&/g, '&amp;')}&quot;"></div>`;
+}
+function animeVideoRow(overrides = {}) {
+  return {
+    id: 4249357, server: 'Server AN', video_name: 'Server Anime3rb', useragent: 'Authorized source UA',
+    link: animeEpisodeUrl(), status: 1, lang: 'ar', ...overrides
+  };
+}
+function animeEpisodeRoutes(row, parent = {}) {
+  return { 'series/season/301': { episodes: [{ id: 401, episode_number: 1, active: 1, enable_stream: 1, videos: [row], ...parent }] } };
 }
 function plain(value) { return JSON.parse(JSON.stringify(value)); }
 function rejectsCode(promise, code) { return assert.rejects(promise, cause => cause && cause.code === code); }
@@ -648,6 +671,155 @@ test('invalid JSON, HTML responses, and oversized response bodies are rejected',
   await rejectsCode(html.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_NOT_JSON');
   const large = loadPlugin({ 'movies/latestadded?page=1': { __http: true, body: ' '.repeat(2 * 1024 * 1024 + 1) } }).plugin;
   await rejectsCode(large.getCatalog({ catalogId: 'latest-movies' }), 'EGYWATCH_RESPONSE_LIMIT');
+});
+
+test('Anime3rb recognition requires the exact HTTPS host and episode path', () => {
+  const { plugin } = loadPlugin();
+  const check = plugin.__test.anime3rbEpisodePageUrl;
+  assert.equal(check(animeEpisodeUrl()), animeEpisodeUrl());
+  for (const url of [
+    'http://anime3rb.com/episode/one-piece/1',
+    'https://anime3rb.com.evil.example/episode/one-piece/1',
+    'https://evil-anime3rb.com/episode/one-piece/1',
+    'https://sub.anime3rb.com/episode/one-piece/1',
+    'https://anime3rb.com/titles/one-piece',
+    'https://anime3rb.com/episode/one-piece/%2e%2e'
+  ]) assert.equal(check(url), '', url);
+  assert.equal(plugin.__test.isAnime3rbHostUrl('https://anime3rb.com.evil.example/episode/one-piece/1'), false);
+});
+
+test('selected Server AN prepares the authorized player URL only after selection and reuses the Egywatch bridge scope', async () => {
+  const pageUrl = animeEpisodeUrl();
+  const playerUrl = 'https://video.vid3rb.com/player/episode-1?token=redacted&expires=1999999999';
+  const row = animeVideoRow({ id: 4249357, link: pageUrl });
+  const routes = animeEpisodeRoutes(row, { subtitles: [{ url: 'https://subtitles.example.invalid/one-piece.srt', lang: 'ar' }] });
+  const { plugin, calls, extractionCalls } = loadPlugin(routes, {
+    pages: { [pageUrl]: { __http: true, body: animeEpisodePage(playerUrl), contentType: 'text/html; charset=utf-8' } },
+    extractor: async request => JSON.stringify({ streams: [{
+      url: 'https://media.example.invalid/verified.mp4', type: 'MP4', quality: '1080p', headers: request.headers
+    }] })
+  });
+  const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+  assert.equal(listing.options.length, 1);
+  assert.equal(calls.length, 1, 'listing servers must not fetch the Anime3rb episode page');
+  const result = await plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: listing.options[0].token });
+  assert.equal(calls.filter(call => call.route === pageUrl).length, 1);
+  const pageRequest = calls.find(call => call.route === pageUrl);
+  assert.equal(pageRequest.init.maxResponseBytes, 4 * 1024 * 1024);
+  assert.equal(pageRequest.init.timeoutMs, 6000);
+  assert.equal(extractionCalls.length, 1);
+  assert.equal(extractionCalls[0].scopeId, 'egywatch');
+  assert.equal(extractionCalls[0].url, playerUrl);
+  assert.equal(extractionCalls[0].referrer, pageUrl);
+  assert.equal(extractionCalls[0].headers.Referer, 'https://anime3rb.com/');
+  assert.equal(extractionCalls[0].headers['User-Agent'], 'Authorized source UA');
+  assert.equal(extractionCalls[0].timeoutMs, 20000);
+  assert.equal(extractionCalls[0].perAttemptTimeoutMs, 6000);
+  assert.equal(extractionCalls[0].sourceId, 'row:4249357');
+  assert.equal(extractionCalls[0].sourceName, 'Server AN');
+  assert.equal(result.streams[0].quality, '1080p');
+  assert.equal(result.streams[0].language, 'ar');
+  assert.equal(result.streams[0].subtitles[0].language, 'ar');
+  assert.equal(result.streams[0].url, 'https://media.example.invalid/verified.mp4');
+});
+
+test('the published One Piece and Naruto episode-one Server AN identities both resolve through the player handoff', async () => {
+  const cases = [
+    { title: 'One Piece', work: 20109, season: 30852, episode: 607639, video: 4249357, slug: 'one-piece' },
+    { title: 'Naruto: Shippuden', work: 20107, season: 30850, episode: 606919, video: 4248637, slug: 'naruto-shippuden' }
+  ];
+  for (const item of cases) {
+    const pageUrl = animeEpisodeUrl(item.slug);
+    const row = animeVideoRow({ id: item.video, link: pageUrl });
+    const route = { [`series/season/${item.season}`]: { episodes: [{ id: item.episode, episode_number: 1, active: 1, enable_stream: 1, videos: [row] }] } };
+    const { plugin, extractionCalls } = loadPlugin(route, {
+      pages: { [pageUrl]: animeEpisodePage() },
+      extractor: async request => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/verified.mp4', type: 'MP4', quality: '720p' }] })
+    });
+    const identity = `egywatch:episode:series:${item.work}:${item.season}:${item.episode}`;
+    const listing = await plugin.getStreams({ id: identity });
+    assert.equal(listing.options.length, 1, item.title);
+    await plugin.resolveStreamOption({ id: identity, token: listing.options[0].token });
+    assert.equal(extractionCalls.length, 1, item.title);
+    assert.equal(extractionCalls[0].scopeId, 'egywatch', item.title);
+    assert.equal(extractionCalls[0].sourceId, `row:${item.video}`, item.title);
+    assert.match(extractionCalls[0].url, /^https:\/\/video\.vid3rb\.com\/player\//, item.title);
+  }
+});
+
+test('Anime3rb resolver rejects spoofed player hosts instead of passing them to the central extractor', async () => {
+  const pageUrl = animeEpisodeUrl();
+  const row = animeVideoRow({ link: pageUrl });
+  const { plugin, extractionCalls } = loadPlugin(animeEpisodeRoutes(row), {
+    pages: { [pageUrl]: animeEpisodePage('https://video.vid3rb.com.evil.example/player/episode-1?token=x&expires=1999999999') },
+    extractor: async () => JSON.stringify({ streams: [] })
+  });
+  const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+  await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: listing.options[0].token }), 'EGYWATCH_ANIME3RB_PLAYER_URL_MISSING');
+  assert.equal(extractionCalls.length, 0);
+});
+
+test('Anime3rb preparation rejects truncated and invalid page responses without reporting playback', async () => {
+  for (const [body, expectedCode] of [
+    ['<html>partial</html>\n...[truncated]', 'EGYWATCH_ANIME3RB_PAGE_TRUNCATED'],
+    ['<html><body>no player</body></html>', 'EGYWATCH_ANIME3RB_PLAYER_URL_MISSING']
+  ]) {
+    const pageUrl = animeEpisodeUrl();
+    const { plugin, extractionCalls } = loadPlugin(animeEpisodeRoutes(animeVideoRow()), {
+      pages: { [pageUrl]: { __http: true, body, contentType: 'text/html' } },
+      extractor: async () => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/false-success.mp4', type: 'MP4' }] })
+    });
+    const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+    await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: listing.options[0].token }), expectedCode);
+    assert.equal(extractionCalls.length, 0);
+  }
+});
+
+test('Anime3rb page larger than its dedicated four-megabyte bound is rejected before extraction', async () => {
+  const pageUrl = animeEpisodeUrl();
+  const body = '<html>' + 'x'.repeat(4 * 1024 * 1024) + '</html>';
+  const { plugin, calls, extractionCalls } = loadPlugin(animeEpisodeRoutes(animeVideoRow()), {
+    pages: { [pageUrl]: { __http: true, body, contentType: 'text/html' } },
+    extractor: async () => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/false-success.mp4', type: 'MP4' }] })
+  });
+  const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+  await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: listing.options[0].token }), 'EGYWATCH_ANIME3RB_PAGE_TOO_LARGE');
+  assert.equal(calls.find(call => call.route === pageUrl).init.maxResponseBytes, 4 * 1024 * 1024);
+  assert.equal(extractionCalls.length, 0);
+});
+
+test('protected Anime3rb rows remain unavailable and never trigger page or extractor requests', async () => {
+  const pageUrl = animeEpisodeUrl();
+  for (const protectedFlag of ['premium', 'premuim', 'linkpremuim', 'downloadonly', 'drm', 'youtubelink']) {
+    const { plugin, calls, extractionCalls } = loadPlugin(animeEpisodeRoutes(animeVideoRow({ [protectedFlag]: 1 })), {
+      pages: { [pageUrl]: animeEpisodePage() },
+      extractor: async () => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/not-allowed.mp4', type: 'MP4' }] })
+    });
+    const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+    assert.equal(listing.options.length, 0, protectedFlag);
+    await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: 'eyw1:series:201:301:401:4249357' }), 'EGYWATCH_SERVER_UNAVAILABLE');
+    assert.equal(calls.some(call => call.route === pageUrl), false, protectedFlag);
+    assert.equal(extractionCalls.length, 0, protectedFlag);
+  }
+});
+
+test('invalid Anime3rb source paths fail clearly and other server hosts keep the existing resolver route', async () => {
+  const spoofPath = 'https://anime3rb.com/players/one-piece/1';
+  const { plugin, extractionCalls } = loadPlugin(animeEpisodeRoutes(animeVideoRow({ link: spoofPath })), {
+    extractor: async request => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/verified.mp4', type: 'MP4', headers: request.headers }] })
+  });
+  const listing = await plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+  await rejectsCode(plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: listing.options[0].token }), 'EGYWATCH_ANIME3RB_SOURCE_INVALID');
+  assert.equal(extractionCalls.length, 0);
+
+  const ordinaryRow = animeVideoRow({ id: 4249000, server: 'Server Egy', video_name: 'Server Egy', link: 'https://embed.example.invalid/watch/1' });
+  const ordinary = loadPlugin(animeEpisodeRoutes(ordinaryRow), {
+    extractor: async request => JSON.stringify({ streams: [{ url: 'https://media.example.invalid/egy.mp4', type: 'MP4', headers: request.headers }] })
+  });
+  const ordinaryListing = await ordinary.plugin.getStreams({ id: 'egywatch:episode:series:201:301:401' });
+  await ordinary.plugin.resolveStreamOption({ id: 'egywatch:episode:series:201:301:401', token: ordinaryListing.options[0].token });
+  assert.equal(ordinary.extractionCalls[0].url, 'https://embed.example.invalid/watch/1');
+  assert.equal(ordinary.calls.some(call => call.route.startsWith('https://anime3rb.com/')), false);
 });
 
 test('requests opt into the bounded 2 MiB FetchBridge limit and detect host truncation explicitly', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "Egywatch",
-  "version": "0.1.0-rc.10",
+  "version": "0.1.0-rc.11",
   "description": "أفلام ومسلسلات وأنمي Egywatch مع التصفح والبحث والمواسم والحلقات.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "egywatch",
       "name": "Egywatch",
       "description": "كتالوجات Egywatch والبحث العربي والإنجليزي وتفاصيل الأعمال وحلقاتها.",
-      "version": "0.1.0-rc.10",
+      "version": "0.1.0-rc.11",
       "filename": "egywatch.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,

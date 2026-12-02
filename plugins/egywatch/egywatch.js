@@ -20,7 +20,9 @@ var CATALOGS = {
   "latest-series": { type: "series", route: "series/latestadded", title: "أحدث المسلسلات" },
   "top-rated-series": { type: "series", route: "series/byrating", title: "المسلسلات الأعلى تقييمًا" },
   "most-viewed-series": { type: "series", route: "series/byviews", title: "المسلسلات الأكثر مشاهدة" },
-  "latest-anime": { type: "anime", route: "animes/latestadded", title: "أحدث الأنمي" }
+  // The native app's anime library is the Networks tab's network 7869. Its
+  // records are operationally series, so mapMedia keeps their series identity.
+  "latest-anime": { type: "anime", route: "networks/media/show/7869-vide-created-vide-anime", title: "أحدث الأنمي" }
 };
 var DISCOVER = {
   "discover-movies": { type: "movie", routeType: "movies", title: "استكشاف الأفلام" },
@@ -269,8 +271,15 @@ function yearFrom(item) {
 
 function mapMedia(item, expectedType) {
   if (!isObject(item)) return null;
-  var type = expectedType || normalizeType(item.type);
-  if (!type || (expectedType && normalizeType(item.type) && normalizeType(item.type) !== expectedType)) return null;
+  var sourceType = normalizeType(item.type);
+  var type = expectedType || sourceType;
+  // Network 7869 is the source's anime-library membership, not its record
+  // type. The library contains series records; retain that operational type
+  // so details/seasons continue through series/show and series season routes.
+  if (expectedType && sourceType && sourceType !== expectedType) {
+    if (expectedType === "anime" && sourceType === "series") type = "series";
+    else return null;
+  }
   var id = positiveInteger(item.id);
   var title = text(item.title || item.name || item.original_name, 300);
   if (!id || !title) return null;
@@ -347,7 +356,26 @@ function pageResult(catalogId, pageValue, rows, expectedType, requestedPage) {
 }
 
 function routeForCatalog(definition, filters) {
+  if (definition.type === "anime") {
+    if (Object.keys(filters).some(function (key) {
+      return ["network_id", "year", "sort", "genre_id"].indexOf(key) < 0;
+    })) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime filter");
+    if (!Object.keys(filters).length) return "networks/media/show/7869";
+    var networkId = positiveInteger(filters.network_id) || 7869;
+    var year = filters.year || "vide";
+    if (year !== "vide" && !/^(?:19|20|21)[0-9]{2}$/.test(year)) {
+      throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime year");
+    }
+    var sort = filters.sort || "vide";
+    if (["vide", "created", "createddes", "toprated", "view"].indexOf(sort) < 0) {
+      throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch anime sort option");
+    }
+    var genreId = filters.genre_id ? positiveInteger(filters.genre_id) : null;
+    if (filters.genre_id && !genreId) throw error("EGYWATCH_INVALID_FILTER", "Select a valid Egywatch anime genre");
+    return "networks/media/show/" + networkId + "-" + year + "-" + sort + "-" + (genreId || "vide") + "-anime";
+  }
   var mode = text(filters.browse_mode, 20) || "sort";
+  if (filters.year) throw error("EGYWATCH_INVALID_FILTER", "Year filtering is only supported for Egywatch anime");
   var sort = text(filters.sort, 20) || "latest";
   if (mode === "sort") {
     if (filters.genre_id || filters.network_id) throw error("EGYWATCH_FILTER_CONFLICT", "Choose one Egywatch browse mode");
@@ -372,7 +400,7 @@ function routeForCatalog(definition, filters) {
 
 function normalizedFilters(value) {
   if (!isObject(value)) return {};
-  var allowed = { browse_mode: true, sort: true, genre_id: true, network_id: true };
+  var allowed = { browse_mode: true, sort: true, genre_id: true, network_id: true, year: true };
   Object.keys(value).forEach(function (key) {
     if (!allowed[key]) throw error("EGYWATCH_INVALID_FILTER", "Unsupported Egywatch filter");
   });
@@ -474,6 +502,28 @@ async function networkOptions() {
   }).filter(Boolean).slice(0, 100);
 }
 
+async function animeNetworkOptions() {
+  var raw = await requestJson("networks/lists");
+  var rows = arrayField(raw, ["networks", "data"]);
+  var seen = Object.create(null);
+  return rows.map(function (row) {
+    if (!isObject(row) || text(row.type, 40).toLowerCase() !== "anime") return null;
+    var id = positiveInteger(row.id);
+    var label = text(row.name, 120);
+    if (!id || !label || seen[String(id)]) return null;
+    seen[String(id)] = true;
+    return { value: String(id), label: label };
+  }).filter(Boolean).slice(0, 100);
+}
+
+function animeYearOptions() {
+  var options = [{ value: "vide", label: "كل السنوات" }];
+  for (var year = new Date().getFullYear(); year >= 1900; year -= 1) {
+    options.push({ value: String(year), label: String(year) });
+  }
+  return options;
+}
+
 async function getCatalogFilters(args) {
   args = isObject(args) ? args : {};
   var catalogId = text(args.catalogId, 80);
@@ -485,6 +535,23 @@ async function getCatalogFilters(args) {
   var contentType = text(args.contentType, 30);
   if (contentType && contentType !== definition.type) throw error("EGYWATCH_CATALOG_TYPE_MISMATCH", "Catalog type does not match Egywatch catalog");
   var selected = normalizedFilters(args.selectedFilters);
+  if (definition.type === "anime") {
+    return {
+      catalogId: catalogId,
+      filters: [
+        filterDescriptor("network_id", "قسم الأنمي", await animeNetworkOptions(), 10, [], null),
+        filterDescriptor("year", "السنة", animeYearOptions(), 20, [], null),
+        filterDescriptor("sort", "الترتيب", [
+          { value: "vide", label: "الكل" },
+          { value: "created", label: "الأحدث إضافةً" },
+          { value: "createddes", label: "الأقدم إضافةً" },
+          { value: "toprated", label: "الأعلى تقييمًا" },
+          { value: "view", label: "الأكثر مشاهدة" }
+        ], 30, [], null),
+        filterDescriptor("genre_id", "النوع الفني", await genreOptions(definition.routeType), 40, [], "genre")
+      ]
+    };
+  }
   var filters = [filterDescriptor("browse_mode", "طريقة التصفح", MODE_OPTIONS, 10, [], null)];
   if (!selected.browse_mode || selected.browse_mode === "sort") {
     filters.push(filterDescriptor("sort", "الترتيب", SORT_OPTIONS, 20, ["browse_mode"], null));

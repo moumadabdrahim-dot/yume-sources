@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'egywatch', 'egywatch.js');
 const manifestPath = path.join(root, 'plugins', 'egywatch', 'manifest.json');
 const fixture = name => JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'egywatch', name), 'utf8'));
-const VERSION = '0.1.0-rc.6';
+const VERSION = '0.1.0-rc.7';
 const source = fs.readFileSync(pluginPath, 'utf8');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const scraper = manifest.scrapers[0];
@@ -81,6 +81,8 @@ test('manifest exposes the seven home catalogs and compatible discovery/search t
   ]);
   assert.equal(scraper.catalogs.find(row => row.id === 'discover-anime').discoverType, 'series');
   assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').discoverCategory, { id: 'anime', label: 'الأنمي' });
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters.map(row => row.key), ['network_id', 'year', 'sort', 'genre_id']);
+  assert.deepEqual(scraper.catalogs.find(row => row.id === 'discover-anime').filters[2].options.map(row => row.value), ['vide', 'created', 'createddes', 'toprated', 'view']);
   assert.deepEqual(scraper.searchGroups.map(group => group.id), ['movies', 'series', 'anime']);
   assert.equal(scraper.searchGroups.find(group => group.id === 'anime').displayType, 'series');
   for (const name of ['getHome', 'getCatalog', 'getCatalogFilters', 'search', 'getDetails', 'getStreams', 'resolveStreamOption']) assert.equal(typeof loadPlugin().plugin[name], 'function');
@@ -119,8 +121,8 @@ test('home returns only the seven media catalogs in declared order', async () =>
     const definition = row.id === 'latest-movies' ? 'movies/latestadded' :
       row.id === 'top-rated-movies' ? 'movies/byrating' : row.id === 'most-viewed-movies' ? 'movies/byviews' :
       row.id === 'latest-series' ? 'series/latestadded' : row.id === 'top-rated-series' ? 'series/byrating' :
-      row.id === 'most-viewed-series' ? 'series/byviews' : 'animes/latestadded';
-    const type = row.type;
+      row.id === 'most-viewed-series' ? 'series/byviews' : 'networks/media/show/7869-vide-created-vide-anime';
+    const type = row.id === 'latest-anime' ? 'series' : row.type;
     routes[`${definition}?page=1`] = page([{ id: Object.keys(routes).length + 1, title: row.title, type }]);
   }
   const { plugin, calls } = loadPlugin(routes);
@@ -129,11 +131,13 @@ test('home returns only the seven media catalogs in declared order', async () =>
   assert.equal(home.sections.length, 7);
   assert.equal(calls.length, 7);
   assert.ok(home.sections.every(section => section.items.length === 1));
+  assert.ok(calls.some(call => call.route === 'networks/media/show/7869-vide-created-vide-anime?page=1'));
+  assert.equal(home.sections.find(section => section.id === 'latest-anime').items[0].type, 'series');
 });
 
 test('home tolerates empty catalogs but reports total outage', async () => {
   const emptyRoutes = {};
-  for (const route of ['movies/latestadded', 'movies/byrating', 'movies/byviews', 'series/latestadded', 'series/byrating', 'series/byviews', 'animes/latestadded']) emptyRoutes[`${route}?page=1`] = page([]);
+  for (const route of ['movies/latestadded', 'movies/byrating', 'movies/byviews', 'series/latestadded', 'series/byrating', 'series/byviews', 'networks/media/show/7869-vide-created-vide-anime']) emptyRoutes[`${route}?page=1`] = page([]);
   assert.deepEqual(plain((await loadPlugin(emptyRoutes).plugin.getHome()).sections), []);
   const broken = loadPlugin(Object.fromEntries(Object.keys(emptyRoutes).map(key => [key, new Error('offline')]))).plugin;
   await rejectsCode(broken.getHome(), 'EGYWATCH_HOME_UNAVAILABLE');
@@ -143,38 +147,74 @@ test('home preserves pagination metadata so a 12-item first page can open all re
   const routes = {};
   const homeCatalogs = scraper.catalogs.filter(row => row.capabilities.includes('home'));
   homeCatalogs.forEach((row, index) => {
-    const route = ['movies/latestadded', 'movies/byrating', 'movies/byviews', 'series/latestadded', 'series/byrating', 'series/byviews', 'animes/latestadded'][index];
-    routes[`${route}?page=1`] = page(Array.from({ length: 12 }, (_, n) => ({ id: index * 100 + n + 1, type: row.type, title: `عنصر ${n + 1}` })), 1, 2);
+    const route = ['movies/latestadded', 'movies/byrating', 'movies/byviews', 'series/latestadded', 'series/byrating', 'series/byviews', 'networks/media/show/7869-vide-created-vide-anime'][index];
+    const itemType = row.id === 'latest-anime' ? 'series' : row.type;
+    routes[`${route}?page=1`] = page(Array.from({ length: 12 }, (_, n) => ({ id: index * 100 + n + 1, type: itemType, title: `عنصر ${n + 1}` })), 1, 2);
   });
   const { plugin } = loadPlugin(routes);
   const result = await plugin.getHome();
   assert.ok(result.sections.every(section => section.items.length === 12 && section.hasMore === true && section.nextPage === '2'));
 });
 
-test('discover filters expose only supported sort, genre and network modes', async () => {
-  const { plugin, calls } = loadPlugin({ 'genres/list': fixture('genres.json'), 'networks/list': fixture('networks.json') });
+test('discover filters expose source-backed combined anime options without changing other modes', async () => {
+  const { plugin, calls } = loadPlugin({
+    'genres/list': fixture('genres.json'),
+    'networks/list': fixture('networks.json'),
+    'networks/lists': { networks: [
+      { id: 7869, name: 'إنمي', type: 'anime' }, { id: 9262, name: 'إنمي سرفر أنمي العرب', type: 'anime' },
+      { id: 7, name: 'دراما مدبلجة', type: 'modablej' }
+    ] }
+  });
   const initial = await plugin.getCatalogFilters({ catalogId: 'discover-movies', contentType: 'movie', selectedFilters: {} });
   assert.deepEqual(plain(initial.filters.map(row => row.key)), ['browse_mode', 'sort']);
   const genres = await plugin.getCatalogFilters({ catalogId: 'discover-series', selectedFilters: { browse_mode: 'genre' } });
   assert.deepEqual(plain(genres.filters[1].options), [{ value: '12', label: 'مغامرة' }, { value: '18', label: 'دراما' }]);
-  const networks = await plugin.getCatalogFilters({ catalogId: 'discover-anime', selectedFilters: { browse_mode: 'network' } });
+  const networks = await plugin.getCatalogFilters({ catalogId: 'discover-movies', selectedFilters: { browse_mode: 'network' } });
   assert.deepEqual(plain(networks.filters[1].options), [{ value: '7', label: 'قناة تجريبية' }]);
-  assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list']);
+  const anime = await plugin.getCatalogFilters({ catalogId: 'discover-anime', contentType: 'anime' });
+  assert.deepEqual(plain(anime.filters.map(row => row.key)), ['network_id', 'year', 'sort', 'genre_id']);
+  assert.deepEqual(plain(anime.filters[0].options), [
+    { value: '7869', label: 'إنمي' }, { value: '9262', label: 'إنمي سرفر أنمي العرب' }
+  ]);
+  assert.equal(anime.filters[1].options[0].value, 'vide');
+  assert.deepEqual(plain(anime.filters[2].options.map(row => row.value)), ['vide', 'created', 'createddes', 'toprated', 'view']);
+  assert.deepEqual(calls.map(call => call.route), ['genres/list', 'networks/list', 'networks/lists', 'genres/list']);
 });
 
-test('discover builds the selected source route and rejects unsupported combinations', async () => {
+test('anime catalog defaults to source network 7869 and preserves series operational identity across pagination', async () => {
+  const animePage1 = page([{ id: 20109, type: 'serie', name: 'One Piece', subtitle: 'إنمي : سرفر أنمي العرب' }], 1, 290);
+  const animePage2 = page([{ id: 20108, type: 'serie', name: 'Naruto', subtitle: 'إنمي : سرفر أنمي العرب' }], 2, 290);
+  const { plugin, calls } = loadPlugin({
+    'networks/media/show/7869?page=1': animePage1,
+    'networks/media/show/7869?page=2': animePage2,
+    'series/show/20109': { id: 20109, type: 'series', name: 'One Piece', seasons: [] }
+  });
+  const first = await plugin.getCatalog({ catalogId: 'discover-anime', type: 'anime' });
+  assert.equal(first.items[0].type, 'series');
+  assert.equal(first.items[0].nativeId, 'egywatch:series:20109');
+  assert.deepEqual(plain(first.page), { hasMore: true, nextCursor: '2', total: 1 });
+  const second = await plugin.getCatalog({ catalogId: 'discover-anime', cursor: first.page.nextCursor });
+  assert.equal(second.items[0].nativeId, 'egywatch:series:20108');
+  const details = await plugin.getDetails({ id: first.items[0].nativeId });
+  assert.equal(details.type, 'series');
+  assert.deepEqual(calls.map(call => call.route), ['networks/media/show/7869?page=1', 'networks/media/show/7869?page=2', 'series/show/20109']);
+});
+
+test('anime discovery composes network, year, source sort and genre using the native filter tuple', async () => {
   const result = page([{ id: 9, title: 'شبكة/نوع' }]);
   const { plugin, calls } = loadPlugin({
     'movies/byrating?page=1': result,
     'genres/series/show/18?page=1': result,
-    'networks/media/show/7?page=1': result
+    'networks/media/show/7869-2024-created-12-anime?page=1': result
   });
   await plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'sort', sort: 'rating' } });
   await plugin.getCatalog({ catalogId: 'discover-series', filters: { browse_mode: 'genre', genre_id: '18' } });
-  await plugin.getCatalog({ catalogId: 'discover-anime', filters: { browse_mode: 'network', network_id: '7' } });
-  assert.deepEqual(calls.map(call => call.route), ['movies/byrating?page=1', 'genres/series/show/18?page=1', 'networks/media/show/7?page=1']);
+  await plugin.getCatalog({ catalogId: 'discover-anime', filters: { network_id: '7869', year: '2024', sort: 'created', genre_id: '12' } });
+  assert.deepEqual(calls.map(call => call.route), ['movies/byrating?page=1', 'genres/series/show/18?page=1', 'networks/media/show/7869-2024-created-12-anime?page=1']);
   await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { browse_mode: 'genre', sort: 'latest', genre_id: '18' } }), 'EGYWATCH_FILTER_CONFLICT');
   await rejectsCode(plugin.getCatalog({ catalogId: 'discover-movies', filters: { year: '2024' } }), 'EGYWATCH_INVALID_FILTER');
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-anime', filters: { sort: 'latest' } }), 'EGYWATCH_INVALID_FILTER');
+  await rejectsCode(plugin.getCatalog({ catalogId: 'discover-anime', filters: { browse_mode: 'network', network_id: '7869' } }), 'EGYWATCH_INVALID_FILTER');
 });
 
 test('search maps Arabic and English queries into the requested typed group', async () => {

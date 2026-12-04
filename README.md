@@ -8,15 +8,16 @@ is the legacy OscarTV manifest and is not a central index of all plugins.
 ## Kisskh
 
 - ID: `kisskh`
-- Version: `0.1.0-rc.2` (release candidate)
+- Version: `0.1.0-rc.5` (release candidate)
 - Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
 - Runtime: `plugins/kisskh/kisskh.js`
 - Local tests: `node --test tests/kisskh.test.cjs`
 - Bounded live smoke: `node tests/kisskh-live-smoke.cjs`
 
 The Kisskh plugin provides seven catalogs, search, details, episodes, stream
-resolution, and inline SRT subtitles. Live checks use public episode data and do
-not download complete video files.
+resolution, inline SRT subtitles, Upcoming exclusion, and conservative trailing
+release-year normalization for metadata matching. Live checks use public episode
+data and do not download complete video files.
 
 ## OscarTV
 

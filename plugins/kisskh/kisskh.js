@@ -4,7 +4,7 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.4";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.5";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
@@ -92,6 +92,27 @@
   function siteUrl(path) { return BASE + path; }
   function encodePairs(pairs) { return pairs.map(function (p) { return encodeURIComponent(p[0]) + "=" + encodeURIComponent(p[1]); }).join("&"); }
   function yearFrom(value) { var m = /(?:^|[^0-9])((?:19|20)[0-9]{2})(?:[^0-9]|$)/.exec(text(value)); return m ? Number(m[1]) : undefined; }
+  function validYear(value) { var year = positiveInt(value); return year && year >= 1900 && year <= 2099 ? year : undefined; }
+  function normalizeMediaTitle(value, corroboratingYear) {
+    var title = bounded(value, 180); if (!title) return { title: "", year: undefined };
+    var explicit = /\s+(?:\(((?:19|20)[0-9]{2})\)|\[((?:19|20)[0-9]{2})\])$/.exec(title);
+    if (explicit) {
+      var explicitYear = validYear(explicit[1] || explicit[2]), withoutExplicitYear = title.slice(0, explicit.index).trim();
+      if (explicitYear && withoutExplicitYear) return { title: withoutExplicitYear, year: explicitYear };
+    }
+    var separated = /\s+((?:19|20)[0-9]{2})$/.exec(title), trustedYear = validYear(corroboratingYear);
+    if (separated && trustedYear === Number(separated[1])) {
+      var withoutSeparatedYear = title.slice(0, separated.index).trim();
+      if (withoutSeparatedYear) return { title: withoutSeparatedYear, year: trustedYear };
+    }
+    return { title: title, year: undefined };
+  }
+  function sourceYear(row) { return validYear(row && (row.releaseYear != null ? row.releaseYear : row.year)); }
+  function mappedTitleFields(rawTitle, row) {
+    var normalized = normalizeMediaTitle(rawTitle, sourceYear(row));
+    var year = normalized.year || sourceYear(row) || yearFrom(row && row.releaseDate);
+    return { title: normalized.title, searchTitle: normalized.title !== bounded(rawTitle, 180) ? normalized.title : undefined, year: year };
+  }
   function djb2Hash(value) {
     var hash = 0, input = String(value);
     for (var i = 0; i < input.length; i++) hash = (hash << 5) - hash + input.charCodeAt(i);
@@ -169,12 +190,13 @@
 
   function mapCard(row, forcedType, excludedIds) {
     if (!row || typeof row !== "object") return null;
-    var id = positiveInt(row.id), title = bounded(row.title, 180);
+    var id = positiveInt(row.id), titles = mappedTitleFields(row.title, row), title = titles.title;
     if (!id || !title || isUpcomingStatus(row.status) || excludedIds && excludedIds[id]) return null;
     var type = forcedType || sourceTypeToPlugin(row.type, "series");
     var item = { pluginId: PLUGIN_ID, nativeId: workId(type, id), type: type, title: title };
+    if (titles.searchTitle) item.searchTitle = titles.searchTitle;
     var poster = safeHttpsUrl(row.thumbnail); if (poster) item.poster = poster;
-    var year = yearFrom(title) || yearFrom(row.releaseDate); if (year) item.year = year;
+    if (titles.year) item.year = titles.year;
     var count = positiveInt(row.episodesCount); if (count) item.badges = [{ text: String(count), kind: "episode" }];
     return item;
   }
@@ -368,13 +390,14 @@
     var id = positiveInt(payload.id); if (!id || id !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
     var actualType = sourceTypeToPlugin(payload.type, requested.type);
     if (actualType !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
-    var title = bounded(payload.title, 180); if (!title) fail("KISSKH_DETAILS_TITLE_MISSING");
+    var titles = mappedTitleFields(payload.title, payload), title = titles.title; if (!title) fail("KISSKH_DETAILS_TITLE_MISSING");
     var upcoming = isUpcomingStatus(payload.status);
     var movieRecords = requested.type === "movie" && !upcoming ? moviePlaybackRecords(payload.episodes) : [];
     var item = { pluginId: PLUGIN_ID, nativeId: workId(requested.type, id), type: requested.type, title: title, hasParentStreams: requested.type === "movie" && movieRecords.length > 0 };
+    if (titles.searchTitle) item.searchTitle = titles.searchTitle;
     var poster = safeHttpsUrl(payload.thumbnail); if (poster) item.poster = poster;
     var description = bounded(payload.description, 12000); if (description) item.description = description;
-    var year = yearFrom(payload.releaseDate) || yearFrom(title); if (year) item.year = year;
+    if (titles.year) item.year = titles.year;
     var genres = [bounded(payload.country, 80), bounded(payload.status, 80), bounded(payload.type, 80)].filter(function (v) { return !!v; }); if (genres.length) item.genres = genres;
     return { item: item, episodes: requested.type === "movie" || upcoming ? [] : mapEpisodes(payload.episodes, requested.type, id) };
   }
@@ -545,7 +568,7 @@
   if (root && root.module) root.module.exports = plugin;
   if (root && root.__YUME_KISSKH_TESTING__ && root.module) root.module.exports.__test = {
     mapCard: mapCard, mapListPayload: mapListPayload, mapSearchPayload: mapSearchPayload,
-    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, isUpcomingStatus: isUpcomingStatus, upcomingIndex: upcomingIndex, mapSubtitleRows: mapSubtitleRows,
+    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, isUpcomingStatus: isUpcomingStatus, upcomingIndex: upcomingIndex, mapSubtitleRows: mapSubtitleRows, normalizeMediaTitle: normalizeMediaTitle,
     mapExtractedStreams: mapExtractedStreams, normalizeLanguage: normalizeLanguage,
     subtitleFormat: subtitleFormat, workId: workId, parseWorkId: parseWorkId,
     episodeId: episodeId, parseEpisodeId: parseEpisodeId, catalogQuery: catalogQuery, parseCatalogCursor: parseCatalogCursor, makeCatalogCursor: makeCatalogCursor,

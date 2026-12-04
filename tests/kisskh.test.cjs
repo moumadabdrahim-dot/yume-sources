@@ -95,11 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.4 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.5 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.4");
+  assert.equal(manifest.version, "0.1.0-rc.5");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.5");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -145,6 +146,103 @@ test("catalog mapping preserves source episode count as a badge", () => {
   const item = loadPlugin().__test.mapCard(catalogFixture.data[0], "series");
   assert.equal(item.badges[0].text, "4");
   assert.equal(item.badges[0].kind, "episode");
+});
+
+test("trailing release years normalize conservatively without damaging numeric titles", () => {
+  const normalize = loadPlugin().__test.normalizeMediaTitle;
+  const cases = [
+    ["Saving Cherry (2026)", undefined, "Saving Cherry", 2026],
+    ["My Film (2017)", undefined, "My Film", 2017],
+    ["The First Frost (2025)", undefined, "The First Frost", 2025],
+    ["Anime Story (2024)", undefined, "Anime Story", 2024],
+    ["My Movie [2026]", undefined, "My Movie", 2026],
+    ["My Movie 2026", 2026, "My Movie", 2026],
+    ["My Movie 2026", undefined, "My Movie 2026", undefined],
+    ["1917", undefined, "1917", undefined],
+    ["1984", 2020, "1984", undefined],
+    ["2012", undefined, "2012", undefined],
+    ["9-1-1", undefined, "9-1-1", undefined],
+    ["The 100", 2020, "The 100", undefined],
+    ["Twenty Five Twenty One", 2022, "Twenty Five Twenty One", undefined],
+    ["Film 2017 Remastered", 2017, "Film 2017 Remastered", undefined],
+    ["Blade Runner 2049", 2017, "Blade Runner 2049", undefined],
+    ["Part 2 Season 3", 2024, "Part 2 Season 3", undefined],
+    ["1984 (2020)", 1984, "1984", 2020],
+    ["Dune: Part 2 (2024)", undefined, "Dune: Part 2", 2024],
+    ["", 2020, "", undefined],
+    [null, undefined, "", undefined]
+  ];
+  for (const [title, year, expectedTitle, expectedYear] of cases) {
+    const expected = { title: expectedTitle };
+    if (expectedYear != null) expected.year = expectedYear;
+    assert.deepEqual(plain(normalize(title, year)), expected);
+  }
+});
+
+test("title mapping keeps clean title, searchTitle, release year, and source identity aligned", () => {
+  const t = loadPlugin().__test;
+  const liveMovie = t.mapCard(movieDetailsFixture, "movie");
+  assert.equal(liveMovie.title, "Saving Cherry");
+  assert.equal(liveMovie.searchTitle, "Saving Cherry");
+  assert.equal(liveMovie.year, 2026);
+  assert.equal(liveMovie.nativeId, "kisskh:movie:14190");
+
+  const details = t.mapDetailsPayload(movieDetailsFixture, { type: "movie", id: 14190 });
+  assert.equal(details.item.title, liveMovie.title);
+  assert.equal(details.item.searchTitle, liveMovie.searchTitle);
+  assert.equal(details.item.year, liveMovie.year);
+  assert.equal(details.item.nativeId, liveMovie.nativeId);
+  assert.equal(details.item.originalTitle, undefined);
+  assert.equal(details.item.hasParentStreams, true);
+  assert.deepEqual(plain(details.episodes), []);
+  const option = loadPlugin(async () => response(movieDetailsFixture)).getStreams({ id: "kisskh:movie:14190" });
+  return option.then(result => {
+    assert.equal(result.options[0].nativeId, "kisskh:movie:14190");
+    assert.equal(JSON.parse(result.options[0].token).videoId, 230479);
+  });
+});
+
+test("series and anime title mapping is identical across catalog, search, and details", () => {
+  const t = loadPlugin().__test;
+  for (const [type, sourceType, title, id] of [
+    ["series", "TvSeries", "The First Frost (2025)", 51],
+    ["anime", "Anime", "Anime Story (2024)", 52]
+  ]) {
+    const row = { id, title, type: sourceType, releaseDate: "2026-12-03T12:56:28" };
+    const catalog = t.mapCard(row, type);
+    const search = t.mapSearchPayload([row], type)[0];
+    const detailPayload = { ...detailsFixture, id, title, type: sourceType, status: "Ongoing" };
+    const detailsResult = t.mapDetailsPayload(detailPayload, { type, id });
+    const details = detailsResult.item;
+    assert.equal(catalog.title, title.replace(/ \((?:19|20)[0-9]{2}\)$/, ""));
+    assert.equal(catalog.year, Number(title.slice(-5, -1)));
+    assert.equal(search.title, catalog.title);
+    assert.equal(search.searchTitle, catalog.searchTitle);
+    assert.equal(details.title, catalog.title);
+    assert.equal(details.year, catalog.year);
+    assert.equal(details.nativeId, `kisskh:${type}:${id}`);
+    assert.equal(detailsResult.episodes[0].nativeId, `kisskh:episode:${type}:${id}:230429`);
+  }
+});
+
+test("release year in title takes precedence over an unreliable releaseDate", () => {
+  const t = loadPlugin().__test;
+  const item = t.mapCard({ id: 45, title: "1984 (2020)", releaseDate: "1984-01-01" }, "movie");
+  assert.equal(item.title, "1984");
+  assert.equal(item.year, 2020);
+  const plainNumeric = t.mapCard({ id: 46, title: "1984", releaseDate: "2020-05-01" }, "movie");
+  assert.equal(plainNumeric.title, "1984");
+  assert.equal(plainNumeric.year, 2020);
+});
+
+test("a separated trailing year is stripped only when an independent year field corroborates it", () => {
+  const t = loadPlugin().__test;
+  const corroborated = t.mapCard({ id: 47, title: "My Movie 2017", releaseYear: 2017 }, "movie");
+  assert.equal(corroborated.title, "My Movie");
+  assert.equal(corroborated.year, 2017);
+  const conflicting = t.mapCard({ id: 48, title: "Blade Runner 2049", releaseYear: 2017 }, "movie");
+  assert.equal(conflicting.title, "Blade Runner 2049");
+  assert.equal(conflicting.year, 2017);
 });
 
 test("catalog mapping rejects malformed envelopes", () => {

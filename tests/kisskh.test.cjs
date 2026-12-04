@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.6 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.7 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.6");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.6");
+  assert.equal(manifest.version, "0.1.0-rc.7");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.7");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -108,6 +108,51 @@ test("manifest exposes exactly seven non-empty home catalog definitions", () => 
   assert.equal(catalogs.length, 7);
   assert.equal(new Set(catalogs.map(row => row.id)).size, 7);
   assert.ok(catalogs.every(row => row.capabilities.includes("home")));
+});
+
+test("manifest publishes Arabic static Discover filters matching the plugin filter definitions", async () => {
+  const plugin = loadPlugin();
+  const catalogs = manifest.scrapers[0].catalogs;
+  const expectedKeys = {
+    "latest-arabic-series": ["country", "status", "order"],
+    "arabic-movies": ["country", "status", "order"],
+    "korean-drama": ["status", "order"],
+    "chinese-drama": ["status", "order"],
+    "popular-series": ["country", "status", "order"],
+    "ongoing-series": ["country", "order"],
+    "latest-anime": ["country", "status", "order"]
+  };
+  const expectedOptions = {
+    country: ["0", "1", "2", "3", "4", "5", "6", "7", "8"],
+    status: ["0", "1", "2"],
+    order: ["1", "2", "3"]
+  };
+  for (const catalog of catalogs) {
+    const expected = expectedKeys[catalog.id];
+    assert.deepEqual(catalog.filters.map(filter => filter.key), expected, `${catalog.id} exposed the wrong filters`);
+    assert.ok(catalog.filters.every(filter => filter.dynamic === false && filter.options.length > 0), `${catalog.id} must be usable without an async filter action`);
+    assert.ok(catalog.filters.every(filter => filter.label && /[\u0600-\u06FF]/.test(filter.label)), `${catalog.id} filter label must be Arabic`);
+    for (const filter of catalog.filters) {
+      assert.deepEqual(filter.options.map(option => option.value), expectedOptions[filter.key]);
+      assert.ok(filter.options.every(option => /[\u0600-\u06FF]/.test(option.label)), `${catalog.id}/${filter.key} options must be Arabic`);
+      assert.ok(!filter.options.some(option => option.value === "3" && filter.key === "status"), "Upcoming must not be offered");
+    }
+    const resolved = await plugin.getCatalogFilters({ catalogId: catalog.id, selectedFilters: {} });
+    assert.deepEqual(plain(resolved.filters.map(filter => ({
+      key: filter.key,
+      label: filter.label,
+      dynamic: filter.dynamic,
+      options: plain(filter.options)
+    }))), catalog.filters.map(filter => ({
+      key: filter.key,
+      label: filter.label,
+      dynamic: filter.dynamic,
+      options: filter.options
+    })));
+  }
+  assert.equal(catalogs.find(row => row.id === "latest-anime").discoverCategory.label, "الأنمي");
+  assert.equal(catalogs.find(row => row.id === "latest-anime").type, "anime");
+  assert.ok(catalogs.every(catalog => catalog.filters.every(filter => filter.key !== "subtitle" && filter.key !== "type")));
 });
 
 test("manifest keeps movies, series, and anime search groups separate", () => {
@@ -269,6 +314,40 @@ test("catalog filters always keep Arabic while applying country, status, and ord
   assert.equal((url.match(/(?:\?|&)sub=/g) || []).length, 1);
 });
 
+test("fixed-country and ongoing catalogs ignore stale locked-filter selections", () => {
+  const t = loadPlugin().__test;
+  const korean = t.catalogQuery(t.catalogs["korean-drama"], "2", { country: "5", status: "2", order: "3" });
+  assert.match(korean, /page=2/);
+  assert.match(korean, /sub=10&country=2&status=2&order=3/);
+  const chinese = t.catalogQuery(t.catalogs["chinese-drama"], null, { country: "5", status: "1", order: "1" });
+  assert.match(chinese, /sub=10&country=1&status=1&order=1/);
+  const ongoing = t.catalogQuery(t.catalogs["ongoing-series"], "2", { status: "2", country: "3", order: "3" });
+  assert.match(ongoing, /page=2/);
+  assert.match(ongoing, /sub=10&country=3&status=1&order=3/);
+});
+
+test("catalog filter reset restores defaults and later pages preserve selected values", () => {
+  const t = loadPlugin().__test;
+  const config = t.catalogs["latest-arabic-series"];
+  const reset = new URL(t.catalogQuery(config, null, {}), "https://kisskh.is");
+  assert.equal(reset.searchParams.get("page"), "1");
+  assert.equal(reset.searchParams.get("sub"), "10");
+  assert.equal(reset.searchParams.get("country"), "0");
+  assert.equal(reset.searchParams.get("status"), "0");
+  assert.equal(reset.searchParams.get("order"), "2");
+  const selected = { country: "5", status: "2", order: "3" };
+  const pageOne = new URL(t.catalogQuery(config, null, selected), "https://kisskh.is");
+  const pageTwo = new URL(t.catalogQuery(config, "2", selected), "https://kisskh.is");
+  assert.equal(pageOne.searchParams.get("page"), "1");
+  assert.equal(pageTwo.searchParams.get("page"), "2");
+  for (const page of [pageOne, pageTwo]) {
+    assert.equal(page.searchParams.get("sub"), "10");
+    assert.equal(page.searchParams.get("country"), "5");
+    assert.equal(page.searchParams.get("status"), "2");
+    assert.equal(page.searchParams.get("order"), "3");
+  }
+});
+
 test("legacy subtitle filters including invalid language values are ignored safely", () => {
   const t = loadPlugin().__test;
   for (const subtitle of ["0", "1", "5", "99", "legacy-value"]) {
@@ -419,7 +498,7 @@ test("explore status choices omit Upcoming but retain all, ongoing, and complete
   const result = await loadPlugin().getCatalogFilters({ catalogId: "latest-arabic-series", selectedFilters: { status: "3" } });
   const status = result.filters.find(row => row.key === "status");
   assert.deepEqual(plain(status.options.map(row => row.value)), ["0", "1", "2"]);
-  assert.equal(status.options[0].label, "كل الأعمال المتاحة");
+  assert.equal(status.options[0].label, "جميع الأعمال المتاحة");
 });
 
 test("search encodes Unicode, separates types, and remains unfiltered by subtitle", async () => {

@@ -60,8 +60,8 @@ async function main() {
   });
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "plugins", "kisskh", "manifest.json"), "utf8"));
   const catalogs = manifest.scrapers[0].catalogs;
-  assert.equal(manifest.version, "0.1.0-rc.6");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.6");
+  assert.equal(manifest.version, "0.1.0-rc.7");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.7");
 
   const statusPages = {};
   for (const status of ["0", "1", "2", "3"]) {
@@ -92,7 +92,9 @@ async function main() {
     assert.ok(catalogListRequest && /[?&]sub=10(?:&|$)/.test(catalogListRequest), `${catalog.id} did not keep Arabic when given a legacy subtitle filter`);
     const catalogFilters = await plugin.getCatalogFilters({ catalogId: catalog.id, selectedFilters: { subtitle: "1" } });
     assert.ok(catalogFilters.filters.every(filter => filter.key !== "subtitle"), `${catalog.id} exposed a locked subtitle filter`);
+    assert.ok(catalogFilters.filters.every(filter => filter.dynamic === false && filter.options.length > 0), `${catalog.id} relies on a runtime-only filter list`);
     assert.ok(catalog.filters.every(filter => filter.key !== "subtitle"), `${catalog.id} manifest exposed a locked subtitle filter`);
+    assert.ok(catalog.filters.every(filter => filter.dynamic === false && filter.options.length > 0), `${catalog.id} manifest has no static filter options`);
     const typeCode = catalog.type === "movie" ? "2" : catalog.type === "anime" ? "3" : "1";
     assert.ok(result.items.every(item => !upcomingByType[typeCode][Number(item.nativeId.split(":").pop())]), `${catalog.id} exposed an Upcoming id on page 1`);
     const seen = new Set(result.items.map(item => item.nativeId));

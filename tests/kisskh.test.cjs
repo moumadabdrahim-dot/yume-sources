@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.7 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.8 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.7");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.7");
+  assert.equal(manifest.version, "0.1.0-rc.8");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.8");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -150,13 +150,25 @@ test("manifest publishes Arabic static Discover filters matching the plugin filt
       options: filter.options
     })));
   }
-  assert.equal(catalogs.find(row => row.id === "latest-anime").discoverCategory.label, "الأنمي");
-  assert.equal(catalogs.find(row => row.id === "latest-anime").type, "anime");
+  const anime = catalogs.find(row => row.id === "latest-anime");
+  assert.equal(anime.type, "anime");
+  assert.ok(anime.capabilities.includes("home"));
+  assert.ok(!anime.capabilities.includes("browse"), "anime must not enter the host Discover route set");
+  assert.equal(anime.discoverType, undefined);
+  assert.equal(anime.discoverCategory, undefined, "do not add a duplicate anime category chip for a source that is not in Discover");
   assert.ok(catalogs.every(catalog => catalog.filters.every(filter => filter.key !== "subtitle" && filter.key !== "type")));
 });
 
 test("manifest keeps movies, series, and anime search groups separate", () => {
   assert.deepEqual(manifest.scrapers[0].searchGroups.map(row => row.id), ["series", "movies", "anime"]);
+});
+
+test("anime remains a distinct home/search catalog and is not advertised as series Discover", () => {
+  const anime = manifest.scrapers[0].catalogs.find(row => row.id === "latest-anime");
+  assert.equal(anime.type, "anime");
+  assert.deepEqual(anime.capabilities, ["home", "pagination"]);
+  assert.equal(manifest.scrapers[0].searchGroups.find(row => row.id === "anime").types[0], "anime");
+  assert.ok(manifest.scrapers[0].catalogs.filter(row => row.type === "series").every(row => row.discoverType == null));
 });
 
 test("stable work identities use source type and numeric id", () => {
@@ -191,6 +203,28 @@ test("catalog mapping preserves source episode count as a badge", () => {
   const item = loadPlugin().__test.mapCard(catalogFixture.data[0], "series");
   assert.equal(item.badges[0].text, "4");
   assert.equal(item.badges[0].kind, "episode");
+});
+
+test("catalog and search mappings reject explicit cross-type rows without deleting Japanese series", () => {
+  const t = loadPlugin().__test;
+  const japaneseSeries = { id: 13812, title: "Extraordinary Attorney Minami (2026)", type: "TVSeries", country: "Japan", status: "Ongoing" };
+  const confirmedAnime = { id: 13894, title: "The Ramparts of Ice Season 2", type: "Anime", country: "Japan", status: "Ongoing" };
+
+  const seriesCard = t.mapCard(japaneseSeries, "series");
+  assert.equal(seriesCard.nativeId, "kisskh:series:13812");
+  assert.equal(seriesCard.type, "series");
+  assert.equal(t.mapCard(confirmedAnime, "series"), null, "an explicit Anime source type must not be forced to series");
+  assert.equal(t.mapCard(japaneseSeries, "anime"), null, "a Japanese TVSeries must not be forced to anime");
+  assert.deepEqual(plain(t.mapSearchPayload([confirmedAnime], "series")), []);
+  assert.equal(t.mapSearchPayload([confirmedAnime], "anime")[0].nativeId, "kisskh:anime:13894");
+
+  const mixedPage = t.mapListPayload({ page: 1, pageSize: 10, totalCount: 2, data: [confirmedAnime, japaneseSeries] }, "series");
+  assert.deepEqual(plain(mixedPage.items.map(item => item.nativeId)), ["kisskh:series:13812"]);
+  assert.equal(mixedPage.page.total, 2, "retain the source total; never fabricate a count after dropping a mismatched row");
+
+  const details = { id: 13812, title: japaneseSeries.title, type: "TVSeries", country: "Japan", status: "Ongoing", episodes: [] };
+  assert.equal(t.mapDetailsPayload(details, { type: "series", id: 13812 }).item.nativeId, "kisskh:series:13812");
+  assert.throws(() => t.mapDetailsPayload({ ...details, id: 13894, title: confirmedAnime.title, type: "Anime" }, { type: "series", id: 13894 }), /KISSKH_DETAILS_TYPE_MISMATCH/);
 });
 
 test("trailing release years normalize conservatively without damaging numeric titles", () => {
@@ -304,6 +338,25 @@ test("Arabic catalog query uses the proven sub=10 filter", () => {
   const url = t.catalogQuery(t.catalogs["latest-arabic-series"], null, null);
   assert.match(url, /(?:\?|&)sub=10(?:&|$)/);
   assert.match(url, /(?:\?|&)type=1(?:&|$)/);
+});
+
+test("movie, series, and anime upstream type codes preserve Japan/China/Korea filters and Arabic sub=10", () => {
+  const t = loadPlugin().__test;
+  const probes = [
+    ["latest-arabic-series", "1", "3"],
+    ["arabic-movies", "2", "3"],
+    ["latest-anime", "3", "3"],
+    ["latest-arabic-series", "1", "1"],
+    ["latest-arabic-series", "1", "2"]
+  ];
+  for (const [catalogId, type, country] of probes) {
+    const query = new URL(t.catalogQuery(t.catalogs[catalogId], null, { country, status: "2", order: "3" }), "https://kisskh.is");
+    assert.equal(query.searchParams.get("type"), type);
+    assert.equal(query.searchParams.get("country"), country);
+    assert.equal(query.searchParams.get("sub"), "10");
+    assert.equal(query.searchParams.get("status"), "2");
+    assert.equal(query.searchParams.get("order"), "3");
+  }
 });
 
 test("catalog filters always keep Arabic while applying country, status, and order", () => {

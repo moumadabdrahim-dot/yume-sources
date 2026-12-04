@@ -151,12 +151,15 @@
     var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_" + stage + "_INVALID_JSON"); }
     return value;
   }
-  function sourceTypeToPlugin(value, fallback) {
+  function sourceTypeFromPayload(value) {
     var v = text(value).toLowerCase();
     if (v === "movie") return "movie";
     if (v === "anime") return "anime";
     if (v === "tvseries") return "series";
-    return fallback || "series";
+    return null;
+  }
+  function sourceTypeToPlugin(value, fallback) {
+    return sourceTypeFromPayload(value) || fallback || "series";
   }
   function kindFor(type) { return type === "movie" ? "movie" : (type === "anime" ? "anime" : "series"); }
   function workId(type, id) { var n = positiveInt(id); if (!n) fail("KISSKH_INVALID_WORK_ID"); return "kisskh:" + kindFor(type) + ":" + n; }
@@ -186,7 +189,9 @@
     if (!row || typeof row !== "object") return null;
     var id = positiveInt(row.id), titles = mappedTitleFields(row.title, row), title = titles.title;
     if (!id || !title || isUpcomingStatus(row.status) || excludedIds && excludedIds[id]) return null;
-    var type = forcedType || sourceTypeToPlugin(row.type, "series");
+    var sourceType = sourceTypeFromPayload(row.type);
+    if (forcedType && sourceType && sourceType !== forcedType) return null;
+    var type = forcedType || sourceType || "series";
     var item = { pluginId: PLUGIN_ID, nativeId: workId(type, id), type: type, title: title };
     if (titles.searchTitle) item.searchTitle = titles.searchTitle;
     var poster = safeHttpsUrl(row.thumbnail); if (poster) item.poster = poster;

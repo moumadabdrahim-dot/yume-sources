@@ -8,19 +8,23 @@ is the legacy OscarTV manifest and is not a central index of all plugins.
 ## Kisskh
 
 - ID: `kisskh`
-- Version: `0.1.0-rc.7` (release candidate)
+- Version: `0.1.0-rc.8` (release candidate)
 - Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
 - Runtime: `plugins/kisskh/kisskh.js`
 - Local tests: `node --test tests/kisskh.test.cjs`
 - Bounded live smoke: `node tests/kisskh-live-smoke.cjs`
 
-The Kisskh plugin provides seven Arabic-subtitle-filtered catalogs with static
-Arabic Discover filters, search, details, episodes, stream resolution, inline
-SRT subtitles, Upcoming exclusion, and conservative trailing release-year
-normalization for metadata matching. The anime catalog is exposed under the
-Discover category `الأنمي` because the host type selector currently supports
-movies and series only. Kisskh's Search endpoint ignores the subtitle filter,
-so search remains general; the plugin does not claim Arabic-only search. Live
+The Kisskh plugin provides Arabic-subtitle-filtered movie and series catalogs
+with static Arabic Discover filters, search, details, episodes, stream
+resolution, inline SRT subtitles, Upcoming exclusion, and conservative
+trailing release-year normalization for metadata matching. Anime remains
+available in its home catalog and its separate search group, but is excluded
+from Discover: the host has only movie/series selectors, and an anime catalog
+mapped to `series` is combined with ordinary series routes when no category is
+selected. List rows omit their content type; when a row does provide a
+recognized type, the mapper now rejects a mismatch with the requested catalog
+or search group. Kisskh's Search endpoint ignores the subtitle filter, so
+search remains general; the plugin does not claim Arabic-only search. Live
 checks use public episode data and do not download complete video files.
 
 ## OscarTV

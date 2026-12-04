@@ -1,7 +1,7 @@
 {
   "name": "Kisskh",
-  "version": "0.1.0-rc.7",
-  "description": "كتالوجات Kisskh بخيارات استكشاف عربية ثابتة للأعمال المصنفة بترجمة عربية؛ البحث يبقى عامًا.",
+  "version": "0.1.0-rc.8",
+  "description": "كتالوجات Kisskh للأفلام والمسلسلات مع فصل الأنمي عن الاستكشاف؛ البحث يبقى عامًا.",
   "apiVersion": 2,
   "scrapers": [
     {
@@ -9,7 +9,7 @@
       "pluginId": "kisskh",
       "name": "Kisskh",
       "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
-      "version": "0.1.0-rc.7",
+      "version": "0.1.0-rc.8",
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
@@ -25,7 +25,7 @@
         {"id":"chinese-drama","type":"series","title":"الدراما الصينية","capabilities":["home","browse","pagination"],"filters":[{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
         {"id":"popular-series","type":"series","title":"المسلسلات الأكثر شعبية","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
         {"id":"ongoing-series","type":"series","title":"المسلسلات المستمرة","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"latest-anime","type":"anime","title":"أحدث الأنمي","discoverType":"series","discoverCategory":{"id":"anime","label":"الأنمي"},"capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"landscape"}}
+        {"id":"latest-anime","type":"anime","title":"أحدث الأنمي","capabilities":["home","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"landscape"}}
       ],
       "searchGroups": [
         {"id":"series","title":"مسلسلات Kisskh","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"landscape"}},

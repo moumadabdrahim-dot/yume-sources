@@ -74,6 +74,24 @@ async function main() {
   const streamOptions = await plugin.getStreams({ id: liveId });
   const resolved = await plugin.resolveStreamOption({ id: liveId, token: streamOptions.options[0].token });
   if (!resolved.streams.length) throw new Error("live playback returned no streams");
+  const additionalPlayback = [];
+  for (const sample of [
+    { title: "Saving Cherry (2026)", type: "series", workId: 10606, episodeId: 230479 },
+    { title: "Against the Gods Season 2", type: "anime", workId: 12814, episodeId: 230456 }
+  ]) {
+    const id = `kisskh:episode:${sample.type}:${sample.workId}:${sample.episodeId}`;
+    const options = await plugin.getStreams({ id });
+    const beforeResolve = extractionRequests.length;
+    const result = await plugin.resolveStreamOption({ id, token: options.options[0].token });
+    if (!result.streams.length) throw new Error(`live playback returned no streams for ${sample.episodeId}`);
+    additionalPlayback.push({
+      title: sample.title,
+      episodeId: sample.episodeId,
+      sourceCount: extractionRequests.length - beforeResolve,
+      streamCount: result.streams.length,
+      type: result.streams[0].type
+    });
+  }
   const subtitleKey = plugin.__test.generateKkey(201756, "VgV52sWhwvBSf8BsM3BRY9weWiiCbtGp");
   const subtitleRows = await (await boundedFetch(`https://kisskh.is${plugin.__test.subtitleApiPath(201756, subtitleKey)}`)).json();
   const arabicRow = subtitleRows.find(row => row.label === "Arabic");
@@ -86,7 +104,8 @@ async function main() {
     catalogs: catalogResults,
     search: { count: search.items.length, firstId: search.items[0].nativeId },
     details: { id: details.item.nativeId, type: details.item.type, episodeCount: details.episodes.length },
-    playback: { episodeId: 201756, sourceCount: extractionRequests.length, streamCount: resolved.streams.length, type: resolved.streams[0].type },
+    playback: { episodeId: 201756, sourceCount: 1, streamCount: resolved.streams.length, type: resolved.streams[0].type },
+    additionalPlayback,
     subtitles: { listed: subtitleRows.length, languages: subtitleRows.map(row => row.label), arabicDecrypted: /[\u0600-\u06ff]/.test(transformedArabic.text), arabicCueCount: (transformedArabic.text.match(/^\d+$/gm) || []).length, playerVisibleCount: resolved.streams[0].subtitles.length }
   }, null, 2) + "\n");
 }

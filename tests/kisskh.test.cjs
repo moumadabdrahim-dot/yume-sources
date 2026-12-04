@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.8 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.9 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.8");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.8");
+  assert.equal(manifest.version, "0.1.0-rc.9");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.9");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -108,6 +108,36 @@ test("manifest exposes exactly seven non-empty home catalog definitions", () => 
   assert.equal(catalogs.length, 7);
   assert.equal(new Set(catalogs.map(row => row.id)).size, 7);
   assert.ok(catalogs.every(row => row.capabilities.includes("home")));
+});
+
+test("rc.9 exposes six explicitly typed Discover routes and keeps anime out", () => {
+  const catalogs = manifest.scrapers[0].catalogs;
+  const expectedTypes = {
+    "latest-arabic-series": "series",
+    "arabic-movies": "movie",
+    "korean-drama": "series",
+    "chinese-drama": "series",
+    "popular-series": "series",
+    "ongoing-series": "series"
+  };
+  const discoverCatalogs = catalogs.filter(catalog => catalog.capabilities.includes("browse"));
+  assert.equal(discoverCatalogs.length, 6);
+  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "movie").length, 1);
+  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "series").length, 5);
+  assert.equal(discoverCatalogs.filter(catalog => catalog.type === "anime").length, 0);
+  for (const [catalogId, discoverType] of Object.entries(expectedTypes)) {
+    const catalog = catalogs.find(row => row.id === catalogId);
+    assert.ok(catalog, `missing stable catalog ${catalogId}`);
+    assert.equal(catalog.type, discoverType, `${catalogId} source type changed`);
+    assert.equal(catalog.discoverType, discoverType, `${catalogId} Discover type is incorrect`);
+    assert.deepEqual(catalog.capabilities, ["home", "browse", "pagination"]);
+  }
+  const anime = catalogs.find(row => row.id === "latest-anime");
+  assert.equal(anime.type, "anime");
+  assert.equal(anime.discoverType, undefined);
+  assert.ok(!anime.capabilities.includes("browse"));
+  assert.ok(anime.capabilities.includes("home"));
+  assert.ok(manifest.scrapers[0].searchGroups.some(group => group.id === "anime" && group.types.includes("anime")));
 });
 
 test("manifest publishes Arabic static Discover filters matching the plugin filter definitions", async () => {
@@ -168,7 +198,7 @@ test("anime remains a distinct home/search catalog and is not advertised as seri
   assert.equal(anime.type, "anime");
   assert.deepEqual(anime.capabilities, ["home", "pagination"]);
   assert.equal(manifest.scrapers[0].searchGroups.find(row => row.id === "anime").types[0], "anime");
-  assert.ok(manifest.scrapers[0].catalogs.filter(row => row.type === "series").every(row => row.discoverType == null));
+  assert.ok(manifest.scrapers[0].catalogs.filter(row => row.type === "series").every(row => row.discoverType === "series"));
 });
 
 test("stable work identities use source type and numeric id", () => {

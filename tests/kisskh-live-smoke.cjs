@@ -60,13 +60,18 @@ async function main() {
   });
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "plugins", "kisskh", "manifest.json"), "utf8"));
   const catalogs = manifest.scrapers[0].catalogs;
-  assert.equal(manifest.version, "0.1.0-rc.8");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.8");
+  assert.equal(manifest.version, "0.1.0-rc.9");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.9");
   const animeCatalog = catalogs.find(catalog => catalog.id === "latest-anime");
   assert.equal(animeCatalog.type, "anime");
   assert.equal(animeCatalog.discoverType, undefined);
   assert.equal(animeCatalog.discoverCategory, undefined);
   assert.ok(!animeCatalog.capabilities.includes("browse"));
+  const discoverCatalogs = catalogs.filter(catalog => catalog.capabilities.includes("browse"));
+  assert.equal(discoverCatalogs.length, 6);
+  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "movie").length, 1);
+  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "series").length, 5);
+  assert.ok(discoverCatalogs.every(catalog => catalog.type === catalog.discoverType));
 
   const statusPages = {};
   for (const status of ["0", "1", "2", "3"]) {

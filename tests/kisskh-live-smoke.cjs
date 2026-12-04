@@ -60,7 +60,8 @@ async function main() {
   });
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "plugins", "kisskh", "manifest.json"), "utf8"));
   const catalogs = manifest.scrapers[0].catalogs;
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.4");
+  assert.equal(manifest.version, "0.1.0-rc.6");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.6");
 
   const statusPages = {};
   for (const status of ["0", "1", "2", "3"]) {
@@ -84,8 +85,14 @@ async function main() {
 
   const catalogResults = [];
   for (const catalog of catalogs) {
-    const result = await plugin.getCatalog({ catalogId: catalog.id, type: catalog.type, filters: {}, cursor: null });
+    const beforeCatalog = apiCalls.length;
+    const result = await plugin.getCatalog({ catalogId: catalog.id, type: catalog.type, filters: { subtitle: "1" }, cursor: null });
     if (!result.items.length) throw new Error(`empty live catalog: ${catalog.id}`);
+    const catalogListRequest = apiCalls.slice(beforeCatalog).find(url => /\/api\/DramaList\/List\?/.test(url) && !/[?&]status=3(?:&|$)/.test(url));
+    assert.ok(catalogListRequest && /[?&]sub=10(?:&|$)/.test(catalogListRequest), `${catalog.id} did not keep Arabic when given a legacy subtitle filter`);
+    const catalogFilters = await plugin.getCatalogFilters({ catalogId: catalog.id, selectedFilters: { subtitle: "1" } });
+    assert.ok(catalogFilters.filters.every(filter => filter.key !== "subtitle"), `${catalog.id} exposed a locked subtitle filter`);
+    assert.ok(catalog.filters.every(filter => filter.key !== "subtitle"), `${catalog.id} manifest exposed a locked subtitle filter`);
     const typeCode = catalog.type === "movie" ? "2" : catalog.type === "anime" ? "3" : "1";
     assert.ok(result.items.every(item => !upcomingByType[typeCode][Number(item.nativeId.split(":").pop())]), `${catalog.id} exposed an Upcoming id on page 1`);
     const seen = new Set(result.items.map(item => item.nativeId));
@@ -98,6 +105,57 @@ async function main() {
     catalogResults.push({ id: catalog.id, page1Count: result.items.length, page2Count: secondPage ? secondPage.items.length : 0, total: result.page.total, hasMore: result.page.hasMore, firstId: result.items[0].nativeId });
   }
 
+  const arabicListMeta = {};
+  for (const type of ["1", "2", "3"]) {
+    const first = await (await boundedFetch(`https://kisskh.is/api/DramaList/List?page=1&type=${type}&sub=10&country=0&status=0&order=2`)).json();
+    if (!Array.isArray(first.data) || !Number.isInteger(first.totalCount) || !Number.isInteger(first.pageSize)) throw new Error(`invalid Arabic list metadata for type=${type}`);
+    arabicListMeta[type] = { total: first.totalCount, pageSize: first.pageSize, pages: Math.ceil(first.totalCount / first.pageSize), firstIds: first.data.map(row => row.id) };
+  }
+
+  const fullArabicAnimeIds = new Set(), animeDuplicates = [];
+  for (let page = 1; page <= arabicListMeta["3"].pages; page++) {
+    const payload = await (await boundedFetch(`https://kisskh.is/api/DramaList/List?page=${page}&type=3&sub=10&country=0&status=0&order=2`)).json();
+    if (payload.page !== page || payload.totalCount !== arabicListMeta["3"].total || payload.pageSize !== arabicListMeta["3"].pageSize || !Array.isArray(payload.data)) throw new Error(`Arabic anime list pagination changed at page ${page}`);
+    const expectedRows = Math.min(payload.pageSize, Math.max(0, payload.totalCount - ((page - 1) * payload.pageSize)));
+    if (payload.data.length !== expectedRows) throw new Error(`Arabic anime list page ${page} was incomplete`);
+    for (const row of payload.data) {
+      if (!Number.isInteger(row.id) || row.id <= 0) throw new Error(`Arabic anime list page ${page} had an invalid id`);
+      if (fullArabicAnimeIds.has(row.id)) animeDuplicates.push(row.id);
+      fullArabicAnimeIds.add(row.id);
+    }
+  }
+  assert.equal(fullArabicAnimeIds.size, arabicListMeta["3"].total, "full Arabic anime index must be complete and unique");
+  assert.deepEqual(animeDuplicates, [], "full Arabic anime index must not repeat IDs");
+
+  const searchFilterProbes = [];
+  for (const probe of [
+    { type: "1", query: "The Melody of Love", positiveId: 11186 },
+    { type: "2", query: "Saving Cherry", positiveId: 14190 },
+    { type: "3", query: "2024", positiveId: 10327, negativeId: 9625 }
+  ]) {
+    const q = encodeURIComponent(probe.query);
+    const [baseRows, subtitleRows] = await Promise.all([
+      boundedFetch(`https://kisskh.is/api/DramaList/Search?q=${q}&type=${probe.type}`).then(response => response.json()),
+      boundedFetch(`https://kisskh.is/api/DramaList/Search?q=${q}&type=${probe.type}&sub=10`).then(response => response.json())
+    ]);
+    assert.ok(Array.isArray(baseRows) && Array.isArray(subtitleRows), `Search response was invalid for type=${probe.type}`);
+    const baseIds = baseRows.map(row => row.id), subtitleIds = subtitleRows.map(row => row.id);
+    assert.deepEqual(Array.from(new Set(subtitleIds)).sort((a, b) => a - b), Array.from(new Set(baseIds)).sort((a, b) => a - b), `Search sub=10 changed results for type=${probe.type}`);
+    assert.ok(baseIds.includes(probe.positiveId), `Arabic-list positive sample disappeared from Search type=${probe.type}`);
+    if (probe.negativeId) {
+      assert.ok(!fullArabicAnimeIds.has(probe.negativeId), "negative anime sample must be absent from the complete Arabic List index");
+      assert.ok(baseIds.includes(probe.negativeId), "Search must demonstrate a non-Arabic result for the negative sample");
+    }
+    searchFilterProbes.push({ type: probe.type, query: probe.query, count: baseIds.length, resultsUnchangedBySub10: true, positiveId: probe.positiveId, negativeId: probe.negativeId });
+  }
+
+  const [listBase, listWithQuery] = await Promise.all([
+    boundedFetch("https://kisskh.is/api/DramaList/List?page=1&type=2&sub=10&country=0&status=0&order=2").then(response => response.json()),
+    boundedFetch("https://kisskh.is/api/DramaList/List?page=1&type=2&sub=10&country=0&status=0&order=2&q=Saving%20Cherry").then(response => response.json())
+  ]);
+  assert.equal(listWithQuery.totalCount, listBase.totalCount, "List q parameter must not be mistaken for supported search");
+  assert.deepEqual(listWithQuery.data.map(row => row.id), listBase.data.map(row => row.id), "List q parameter did not change results");
+
   const beforeSearch = apiCalls.length;
   const q = encodeURIComponent(upcomingDetail.title);
   const baseSearchUrl = `https://kisskh.is/api/DramaList/Search?q=${q}&type=1`;
@@ -106,7 +164,7 @@ async function main() {
     boundedFetch(baseSearchUrl).then(response => response.json()),
     boundedFetch(statusSearchUrl).then(response => response.json())
   ]);
-  assert.deepEqual(statusSearchRows.map(row => row.id), baseSearchRows.map(row => row.id), "Search status parameter is ignored by upstream");
+  assert.deepEqual(Array.from(new Set(statusSearchRows.map(row => row.id))).sort((a, b) => a - b), Array.from(new Set(baseSearchRows.map(row => row.id))).sort((a, b) => a - b), "Search status parameter is ignored by upstream");
   assert.ok(baseSearchRows.some(row => row.id === upcomingSampleId), "unfiltered Search should show the selected upcoming work");
   const search = await plugin.search({ query: upcomingDetail.title, groupId: "series" });
   assert.ok(!search.items.some(item => item.nativeId === `kisskh:series:${upcomingSampleId}`), "search exposed the confirmed upcoming work");
@@ -174,6 +232,10 @@ async function main() {
     statusSemantics: { counts: Object.fromEntries(["0", "1", "2", "3"].map(status => [status, statusPages[status].totalCount])), seriesSplitMatchesAll: true, upcomingTitle: upcomingDetail.title, upcomingId: upcomingSampleId, detailStatus: upcomingDetail.status },
     upcomingIndex: { seriesCount: Object.keys(upcomingByType["1"]).length, movieCount: Object.keys(upcomingByType["2"]).length, animeCount: Object.keys(upcomingByType["3"]).length, ttlMs: 60000 },
     catalogs: catalogResults,
+    arabicLists: arabicListMeta,
+    searchFilterProbes,
+    arabicAnimeIndex: { pages: arabicListMeta["3"].pages, uniqueIds: fullArabicAnimeIds.size, duplicates: animeDuplicates.length, nonArabicNegativeId: 9625 },
+    listQueryIsNotSearch: true,
     search: searchCounts,
     playableSamples,
     oldUpcomingLink: { workId: upcomingSampleId, episodesVisible: upDetail.episodes.length, playbackRejected: upcomingPlaybackRejected },

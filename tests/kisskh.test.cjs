@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.5 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.6 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.5");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.5");
+  assert.equal(manifest.version, "0.1.0-rc.6");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.6");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -261,17 +261,26 @@ test("Arabic catalog query uses the proven sub=10 filter", () => {
   assert.match(url, /(?:\?|&)type=1(?:&|$)/);
 });
 
-test("catalog filters can be combined without local card filtering", () => {
+test("catalog filters always keep Arabic while applying country, status, and order", () => {
   const t = loadPlugin().__test;
   const url = t.catalogQuery(t.catalogs["latest-arabic-series"], "3", { subtitle: "1", country: "5", status: "2", order: "3" });
   assert.match(url, /page=3/);
-  assert.match(url, /sub=1&country=5&status=2&order=3/);
+  assert.match(url, /sub=10&country=5&status=2&order=3/);
+  assert.equal((url.match(/(?:\?|&)sub=/g) || []).length, 1);
+});
+
+test("legacy subtitle filters including invalid language values are ignored safely", () => {
+  const t = loadPlugin().__test;
+  for (const subtitle of ["0", "1", "5", "99", "legacy-value"]) {
+    const url = t.catalogQuery(t.catalogs["latest-anime"], null, { subtitle });
+    assert.match(url, /(?:\?|&)sub=10(?:&|$)/);
+  }
+  assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], null, { country: "99" }), /KISSKH_INVALID_FILTER/);
 });
 
 test("catalog rejects unknown and fabricated filter values", () => {
   const t = loadPlugin().__test;
   assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], null, { year: "2026" }), /KISSKH_INVALID_FILTER/);
-  assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], null, { subtitle: "99" }), /KISSKH_INVALID_FILTER/);
 });
 
 test("all seven catalogs exclude Upcoming ids even when List rows omit status", async () => {
@@ -378,6 +387,18 @@ test("getCatalog sends the exact source-side filter request", async () => {
   assert.equal(result.items[0].type, "series");
 });
 
+test("all seven catalogs force sub=10 despite persisted non-Arabic filters", async () => {
+  const seen = [];
+  const plugin = loadPlugin(withEmptyUpcoming(async url => { seen.push(url); return response(catalogFixture); }));
+  for (const catalog of manifest.scrapers[0].catalogs) {
+    const before = seen.length;
+    await plugin.getCatalog({ catalogId: catalog.id, type: catalog.type, filters: { subtitle: "1" } });
+    const listUrl = seen.slice(before).find(url => url.includes("/api/DramaList/List?") && !/[?&]status=3(?:&|$)/.test(url));
+    assert.ok(listUrl, `${catalog.id} did not request its list`);
+    assert.match(listUrl, /(?:\?|&)sub=10(?:&|$)/, `${catalog.id} did not force Arabic subtitles`);
+  }
+});
+
 test("getCatalog rejects manifest type mismatch before fetching", async () => {
   let calls = 0;
   const plugin = loadPlugin(async () => { calls++; return response(catalogFixture); });
@@ -385,11 +406,13 @@ test("getCatalog rejects manifest type mismatch before fetching", async () => {
   assert.equal(calls, 0);
 });
 
-test("dynamic filter response includes all source-supported subtitle languages", async () => {
-  const result = await loadPlugin().getCatalogFilters({ catalogId: "latest-arabic-series", selectedFilters: {} });
-  const subtitle = result.filters.find(row => row.key === "subtitle");
-  assert.deepEqual(plain(subtitle.options.map(row => row.value)), ["0", "1", "2", "3", "4", "5", "10"]);
-  assert.equal(subtitle.options.find(row => row.value === "10").label, "العربية");
+test("Arabic subtitle filter is fixed and hidden from every catalog UI", async () => {
+  const plugin = loadPlugin();
+  for (const catalog of manifest.scrapers[0].catalogs) {
+    const result = await plugin.getCatalogFilters({ catalogId: catalog.id, selectedFilters: { subtitle: "1" } });
+    assert.ok(result.filters.every(row => row.key !== "subtitle"), `${catalog.id} exposed a locked language filter`);
+    assert.ok(catalog.filters.every(row => row.key !== "subtitle"), `${catalog.id} manifest exposes a locked language filter`);
+  }
 });
 
 test("explore status choices omit Upcoming but retain all, ongoing, and completed", async () => {
@@ -399,12 +422,13 @@ test("explore status choices omit Upcoming but retain all, ongoing, and complete
   assert.equal(status.options[0].label, "كل الأعمال المتاحة");
 });
 
-test("search encodes Unicode and separates requested group type", async () => {
+test("search encodes Unicode, separates types, and remains unfiltered by subtitle", async () => {
   let requested = "";
   const plugin = loadPlugin(withEmptyUpcoming(async url => { requested = url; return response(catalogFixture.data); }));
   const result = await plugin.search({ query: "حب صيني", groupId: "movies" });
   assert.match(requested, /q=%D8%AD%D8%A8%20%D8%B5%D9%8A%D9%86%D9%8A/);
   assert.match(requested, /type=2/);
+  assert.ok(!/[?&]sub=/.test(requested));
   assert.ok(result.items.every(item => item.type === "movie"));
 });
 

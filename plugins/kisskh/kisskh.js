@@ -4,7 +4,7 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.5";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.6";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
@@ -37,12 +37,6 @@
   var HOME_IDS = ["latest-arabic-series", "arabic-movies", "korean-drama", "chinese-drama", "popular-series", "ongoing-series", "latest-anime"];
   var SEARCH_GROUPS = { series: { type: "series", sourceType: "1" }, movies: { type: "movie", sourceType: "2" }, anime: { type: "anime", sourceType: "3" } };
   var FILTERS = {
-    subtitle: [
-      { value: "0", label: "كل الترجمات" }, { value: "1", label: "الإنجليزية" },
-      { value: "2", label: "الخميرية" }, { value: "3", label: "الإندونيسية" },
-      { value: "4", label: "الماليزية" }, { value: "5", label: "التايلاندية" },
-      { value: "10", label: "العربية" }
-    ],
     country: [
       { value: "0", label: "كل الدول" }, { value: "1", label: "الصين" },
       { value: "2", label: "كوريا الجنوبية" }, { value: "3", label: "اليابان" },
@@ -218,8 +212,9 @@
   function optionAllowed(key, value) { return FILTERS[key] && FILTERS[key].some(function (option) { return option.value === normalizedFilterValue(key, value); }); }
   function catalogQuery(config, cursor, filters) {
     filters = filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
-    var selected = { subtitle: config.subtitle, country: config.country, status: config.status, order: config.order };
+    var selected = { subtitle: "10", country: config.country, status: config.status, order: config.order };
     Object.keys(filters).forEach(function (key) {
+      if (key === "subtitle") return;
       if (!Object.prototype.hasOwnProperty.call(selected, key) || !optionAllowed(key, filters[key])) fail("KISSKH_INVALID_FILTER");
       selected[key] = normalizedFilterValue(key, filters[key]);
     });
@@ -323,17 +318,17 @@
     return { sections: sections };
   }
   function filterDefinition(key) {
-    var labels = { subtitle: "لغة الترجمة", country: "الدولة", status: "حالة العرض", order: "الترتيب" };
-    var priority = { subtitle: 10, country: 20, status: 30, order: 40 };
+    var labels = { country: "الدولة", status: "حالة العرض", order: "الترتيب" };
+    var priority = { country: 20, status: 30, order: 40 };
     return { key: key, kind: "select", label: labels[key], required: false, dynamic: true, dependsOn: [], options: FILTERS[key].slice(), discoverPresentation: { priority: priority[key] } };
   }
   async function getCatalogFilters(args) {
     args = args || {}; var id = text(args.catalogId), config = CATALOGS[id]; if (!config) fail("KISSKH_UNKNOWN_CATALOG");
-    var keys = ["subtitle", "country", "status", "order"];
-    if (id === "korean-drama" || id === "chinese-drama") keys = ["subtitle", "status", "order"];
-    if (id === "ongoing-series") keys = ["subtitle", "country", "order"];
+    var keys = ["country", "status", "order"];
+    if (id === "korean-drama" || id === "chinese-drama") keys = ["status", "order"];
+    if (id === "ongoing-series") keys = ["country", "order"];
     var selected = args.selectedFilters && typeof args.selectedFilters === "object" ? args.selectedFilters : {};
-    Object.keys(selected).forEach(function (key) { if (keys.indexOf(key) < 0 || !optionAllowed(key, selected[key])) fail("KISSKH_INVALID_FILTER"); });
+    Object.keys(selected).forEach(function (key) { if (key === "subtitle") return; if (keys.indexOf(key) < 0 || !optionAllowed(key, selected[key])) fail("KISSKH_INVALID_FILTER"); });
     return { catalogId: id, filters: keys.map(filterDefinition) };
   }
   function mapSearchPayload(payload, type, excludedIds) {

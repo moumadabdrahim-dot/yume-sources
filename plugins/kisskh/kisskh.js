@@ -249,33 +249,70 @@
     episodes.sort(function (a, b) { return (a.episode == null ? 1000000 : a.episode) - (b.episode == null ? 1000000 : b.episode) || a.nativeId.localeCompare(b.nativeId); });
     return episodes;
   }
+  function moviePlaybackRecords(rows) {
+    if (!Array.isArray(rows)) return [];
+    var seen = Object.create(null), records = [];
+    rows.forEach(function (row) {
+      if (!row || typeof row !== "object" || records.length >= MAX_EPISODES) return;
+      var id = positiveInt(row.id); if (!id || seen[id]) return;
+      seen[id] = true;
+      records.push({ videoId: id, number: Number(row.number) });
+    });
+    return records;
+  }
   function mapDetailsPayload(payload, requested) {
     if (!payload || typeof payload !== "object") fail("KISSKH_INVALID_DETAILS_RESPONSE");
     var id = positiveInt(payload.id); if (!id || id !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
     var actualType = sourceTypeToPlugin(payload.type, requested.type);
     if (actualType !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
     var title = bounded(payload.title, 180); if (!title) fail("KISSKH_DETAILS_TITLE_MISSING");
-    var item = { pluginId: PLUGIN_ID, nativeId: workId(requested.type, id), type: requested.type, title: title, hasParentStreams: false };
+    var movieRecords = requested.type === "movie" ? moviePlaybackRecords(payload.episodes) : [];
+    var item = { pluginId: PLUGIN_ID, nativeId: workId(requested.type, id), type: requested.type, title: title, hasParentStreams: requested.type === "movie" && movieRecords.length > 0 };
     var poster = safeHttpsUrl(payload.thumbnail); if (poster) item.poster = poster;
     var description = bounded(payload.description, 12000); if (description) item.description = description;
     var year = yearFrom(payload.releaseDate) || yearFrom(title); if (year) item.year = year;
     var genres = [bounded(payload.country, 80), bounded(payload.status, 80), bounded(payload.type, 80)].filter(function (v) { return !!v; }); if (genres.length) item.genres = genres;
-    return { item: item, episodes: mapEpisodes(payload.episodes, requested.type, id) };
+    return { item: item, episodes: requested.type === "movie" ? [] : mapEpisodes(payload.episodes, requested.type, id) };
   }
   async function getDetails(args) {
     var requested = parseWorkId(args && args.id);
     return mapDetailsPayload(await requestJson("/api/DramaList/Drama/" + requested.id + "?isq=false", "DETAILS"), requested);
   }
 
-  function streamToken(id) { var episode = parseEpisodeId(id); return JSON.stringify({ v: 1, id: id, episodeId: episode.episodeId, workId: episode.workId, parentType: episode.parentType }); }
+  function streamToken(id, videoId) {
+    if (/^kisskh:movie:/.test(id)) {
+      var movie = parseWorkId(id), internalId = positiveInt(videoId);
+      if (movie.type !== "movie" || !internalId) fail("KISSKH_INVALID_MOVIE_VIDEO_ID");
+      return JSON.stringify({ v: 2, kind: "movie", id: id, workId: movie.id, videoId: internalId });
+    }
+    var episode = parseEpisodeId(id); return JSON.stringify({ v: 1, id: id, episodeId: episode.episodeId, workId: episode.workId, parentType: episode.parentType });
+  }
   function parseStreamToken(value, id) {
     var token; try { token = JSON.parse(text(value)); } catch (_) { fail("KISSKH_INVALID_STREAM_TOKEN"); }
+    if (/^kisskh:movie:/.test(id)) {
+      var movie = parseWorkId(id);
+      if (!token || token.v !== 2 || token.kind !== "movie" || token.id !== id || token.workId !== movie.id || !positiveInt(token.videoId)) fail("KISSKH_INVALID_STREAM_TOKEN");
+      return token;
+    }
     var episode = parseEpisodeId(id);
     if (!token || token.v !== 1 || token.id !== id || token.episodeId !== episode.episodeId || token.workId !== episode.workId || token.parentType !== episode.parentType) fail("KISSKH_INVALID_STREAM_TOKEN");
     return token;
   }
   async function getStreams(args) {
-    var id = text(args && args.id); parseEpisodeId(id);
+    var id = text(args && args.id), records;
+    if (/^kisskh:movie:/.test(id)) {
+      var movie = parseWorkId(id);
+      if (movie.type !== "movie") fail("KISSKH_INVALID_WORK_ID");
+      var details = await requestJson("/api/DramaList/Drama/" + movie.id + "?isq=false", "DETAILS");
+      if (!details || typeof details !== "object" || positiveInt(details.id) !== movie.id) fail("KISSKH_DETAILS_ID_MISMATCH");
+      if (sourceTypeToPlugin(details.type, "series") !== "movie") fail("KISSKH_DETAILS_TYPE_MISMATCH");
+      records = moviePlaybackRecords(details.episodes);
+      if (!records.length) fail("KISSKH_MOVIE_VIDEO_NOT_FOUND");
+      return { streams: [], options: records.map(function (record, index) {
+        return { pluginId: PLUGIN_ID, nativeId: id, token: streamToken(id, record.videoId), title: records.length > 1 ? "الفيلم - النسخة " + (index + 1) : "الفيلم", name: "سيرفر Kisskh", provider: "Kisskh" };
+      }) };
+    }
+    parseEpisodeId(id);
     return { streams: [], options: [{ pluginId: PLUGIN_ID, nativeId: id, token: streamToken(id), title: "سيرفر Kisskh", name: "السيرفر الرئيسي", provider: "Kisskh" }] };
   }
   function normalizeLanguage(label) {
@@ -376,7 +413,13 @@
     return out;
   }
   async function resolveStreamOption(args) {
-    var id = text(args && args.id), token = parseStreamToken(args && args.token, id), episode = token.episodeId;
+    var id = text(args && args.id), token = parseStreamToken(args && args.token, id), episode = token.v === 2 ? token.videoId : token.episodeId;
+    if (token.v === 2) {
+      var movie = parseWorkId(id), details = await requestJson("/api/DramaList/Drama/" + movie.id + "?isq=false", "DETAILS");
+      if (!details || typeof details !== "object" || positiveInt(details.id) !== movie.id) fail("KISSKH_DETAILS_ID_MISMATCH");
+      if (sourceTypeToPlugin(details.type, "series") !== "movie") fail("KISSKH_DETAILS_TYPE_MISMATCH");
+      if (!moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
+    }
     var referer = BASE + "/", videoKey = generateKkey(episode, VIDEO_GUID), subtitleKey = generateKkey(episode, SUBTITLE_GUID);
     var episodePayload = await requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer);
     var subtitlePayload;
@@ -402,7 +445,7 @@
   if (root && root.module) root.module.exports = plugin;
   if (root && root.__YUME_KISSKH_TESTING__ && root.module) root.module.exports.__test = {
     mapCard: mapCard, mapListPayload: mapListPayload, mapSearchPayload: mapSearchPayload,
-    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, mapSubtitleRows: mapSubtitleRows,
+    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, mapSubtitleRows: mapSubtitleRows,
     mapExtractedStreams: mapExtractedStreams, normalizeLanguage: normalizeLanguage,
     subtitleFormat: subtitleFormat, workId: workId, parseWorkId: parseWorkId,
     episodeId: episodeId, parseEpisodeId: parseEpisodeId, catalogQuery: catalogQuery,

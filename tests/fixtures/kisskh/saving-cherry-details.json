@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source": "GET https://kisskh.is/api/DramaList/Drama/14190?isq=false",
+    "capturedAt": "2026-12-04",
+    "note": "Authorized live response reduced to playback identity fields; no media URLs or credentials."
+  },
+  "response": {
+    "id": 14190,
+    "title": "Saving Cherry (2026)",
+    "type": "Movie",
+    "episodes": [
+      { "id": 230479, "number": 1, "sub": 5 }
+    ],
+    "episodesCount": 1
+  }
+}

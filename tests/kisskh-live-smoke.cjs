@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
+const assert = require("node:assert/strict");
+const apiCalls = [];
 
 function wordArray(bytes) {
   const value = Buffer.from(bytes), words = [];
@@ -31,6 +33,7 @@ const CryptoJS = {
 };
 
 function boundedFetch(url, init = {}) {
+  apiCalls.push(String(url));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Number(init.timeoutMs) || 15000);
   const options = { method: init.method || "GET", headers: init.headers || {}, signal: controller.signal };
@@ -57,56 +60,124 @@ async function main() {
   });
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "plugins", "kisskh", "manifest.json"), "utf8"));
   const catalogs = manifest.scrapers[0].catalogs;
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.4");
+
+  const statusPages = {};
+  for (const status of ["0", "1", "2", "3"]) {
+    const url = `https://kisskh.is/api/DramaList/List?${new URLSearchParams({ page: "1", type: "1", sub: "0", country: "0", status, order: "2" })}`;
+    statusPages[status] = await (await boundedFetch(url)).json();
+  }
+  assert.equal(statusPages["0"].totalCount, statusPages["1"].totalCount + statusPages["2"].totalCount + statusPages["3"].totalCount);
+
+  const upcomingByType = {};
+  for (const type of ["1", "2", "3"]) upcomingByType[type] = await plugin.__test.upcomingIndex(type);
+  const upcomingSampleId = upcomingByType["1"][14187] ? 14187 : Number(Object.keys(upcomingByType["1"])[0]);
+  if (!upcomingSampleId) throw new Error("status=3 no longer returns an Upcoming series to test");
+  const upcomingDetail = await (await boundedFetch(`https://kisskh.is/api/DramaList/Drama/${upcomingSampleId}?isq=false`)).json();
+  assert.equal(String(upcomingDetail.status).toLowerCase(), "upcoming", "status=3 sample should have Upcoming details");
+  assert.equal(statusPages["1"].data.some(row => row.id === upcomingSampleId), false, "status=1 must exclude the selected upcoming work on page 1");
+  assert.equal(statusPages["2"].data.some(row => row.id === upcomingSampleId), false, "status=2 must exclude the selected upcoming work on page 1");
+  if (upcomingSampleId === 14187) {
+    assert.ok(statusPages["3"].data.some(row => row.id === upcomingSampleId));
+    assert.ok(statusPages["0"].data.some(row => row.id === upcomingSampleId));
+  }
+
   const catalogResults = [];
   for (const catalog of catalogs) {
     const result = await plugin.getCatalog({ catalogId: catalog.id, type: catalog.type, filters: {}, cursor: null });
     if (!result.items.length) throw new Error(`empty live catalog: ${catalog.id}`);
-    catalogResults.push({ id: catalog.id, count: result.items.length, total: result.page.total, firstId: result.items[0].nativeId });
+    const typeCode = catalog.type === "movie" ? "2" : catalog.type === "anime" ? "3" : "1";
+    assert.ok(result.items.every(item => !upcomingByType[typeCode][Number(item.nativeId.split(":").pop())]), `${catalog.id} exposed an Upcoming id on page 1`);
+    const seen = new Set(result.items.map(item => item.nativeId));
+    let secondPage = null;
+    if (result.page.hasMore) {
+      secondPage = await plugin.getCatalog({ catalogId: catalog.id, type: catalog.type, cursor: result.page.nextCursor });
+      assert.ok(secondPage.items.every(item => !seen.has(item.nativeId)), `${catalog.id} duplicated an item across pages`);
+      assert.ok(secondPage.items.every(item => !upcomingByType[typeCode][Number(item.nativeId.split(":").pop())]), `${catalog.id} exposed an Upcoming id on page 2`);
+    }
+    catalogResults.push({ id: catalog.id, page1Count: result.items.length, page2Count: secondPage ? secondPage.items.length : 0, total: result.page.total, hasMore: result.page.hasMore, firstId: result.items[0].nativeId });
   }
 
-  const search = await plugin.search({ query: "Love", groupId: "series" });
-  if (!search.items.length) throw new Error("live search returned no items");
-  const details = await plugin.getDetails({ id: search.items[0].nativeId });
-  if (!details.item || !details.item.nativeId) throw new Error("live details missing item");
-  if (!Array.isArray(details.episodes)) throw new Error("live details missing episodes array");
+  const beforeSearch = apiCalls.length;
+  const q = encodeURIComponent(upcomingDetail.title);
+  const baseSearchUrl = `https://kisskh.is/api/DramaList/Search?q=${q}&type=1`;
+  const statusSearchUrl = `https://kisskh.is/api/DramaList/Search?q=${q}&type=1&status=1`;
+  const [baseSearchRows, statusSearchRows] = await Promise.all([
+    boundedFetch(baseSearchUrl).then(response => response.json()),
+    boundedFetch(statusSearchUrl).then(response => response.json())
+  ]);
+  assert.deepEqual(statusSearchRows.map(row => row.id), baseSearchRows.map(row => row.id), "Search status parameter is ignored by upstream");
+  assert.ok(baseSearchRows.some(row => row.id === upcomingSampleId), "unfiltered Search should show the selected upcoming work");
+  const search = await plugin.search({ query: upcomingDetail.title, groupId: "series" });
+  assert.ok(!search.items.some(item => item.nativeId === `kisskh:series:${upcomingSampleId}`), "search exposed the confirmed upcoming work");
+  assert.equal(apiCalls.slice(beforeSearch).filter(url => /\/Drama\//.test(url)).length, 0, "search must not look up details per result");
+  const searchCounts = { upcomingQueryResults: search.items.length };
+  const warmSearch = await plugin.search({ query: "Love", groupId: "series" });
+  if (!warmSearch.items.length) throw new Error("live search returned no available items");
+  searchCounts.warmAvailableResults = warmSearch.items.length;
+
+  // Measure the cold-search cost in a fresh runtime: one Search call plus the fully paged status=3 index (45 rows today).
+  const coldPlugin = loadPlugin(async raw => {
+    const request = JSON.parse(raw); extractionRequests.push(request);
+    return JSON.stringify({ streams: [] });
+  });
+  const coldStart = Date.now(), coldBefore = apiCalls.length;
+  const coldSearch = await coldPlugin.search({ query: upcomingDetail.title, groupId: "series" });
+  const coldSearchMs = Date.now() - coldStart;
+  const coldSearchCalls = apiCalls.slice(coldBefore);
+  if (coldSearch.items.some(item => item.nativeId === `kisskh:series:${upcomingSampleId}`)) throw new Error("cold search exposed an Upcoming series");
+  searchCounts.coldRequests = coldSearchCalls.length;
+  searchCounts.coldElapsedMs = coldSearchMs;
+
+  const availableSamples = [
+    { title: "The Melody of Love (2026)", type: "series", workId: 11186, expectedStatus: "Ongoing", episodeId: 230477 },
+    { title: "Empress of Flames (2026)", type: "series", workId: 14189, expectedStatus: "Completed" },
+    { title: "Saving Cherry (2026)", type: "movie", workId: 14190, expectedStatus: "Completed" },
+    { title: "Against the Gods Season 2", type: "anime", workId: 12814, expectedStatus: "Ongoing", episodeId: 230456 }
+  ];
+  const playableSamples = [];
+  for (const sample of availableSamples) {
+    const parentId = `kisskh:${sample.type}:${sample.workId}`;
+    const details = await plugin.getDetails({ id: parentId });
+    if (details.item.type !== sample.type || details.item.nativeId !== parentId) throw new Error(`available sample details missing for ${sample.title}`);
+    if (sample.type === "movie" ? !details.item.hasParentStreams : details.episodes.length === 0) throw new Error(`available sample playback metadata missing for ${sample.title}`);
+    const rawDetail = await (await boundedFetch(`https://kisskh.is/api/DramaList/Drama/${sample.workId}?isq=false`)).json();
+    if (rawDetail.status !== sample.expectedStatus) throw new Error(`${sample.title} changed status from expected ${sample.expectedStatus}`);
+    const videoId = sample.type === "movie" ? null : sample.episodeId || Number(details.episodes[details.episodes.length - 1].nativeId.split(":").pop());
+    const playId = sample.type === "movie" ? parentId : `kisskh:episode:${sample.type}:${sample.workId}:${videoId}`;
+    const options = await plugin.getStreams({ id: playId });
+    let result;
+    try { result = await plugin.resolveStreamOption({ id: playId, token: options.options[0].token }); }
+    catch (error) { throw new Error(`${sample.title} playback failed: ${error && error.message || error}`); }
+    if (!result.streams.length) throw new Error(`${sample.title} did not resolve a playable stream`);
+    playableSamples.push({ title: sample.title, status: rawDetail.status, workId: sample.workId, internalVideoId: videoId, streamType: result.streams[0].type });
+  }
+
+  const upDetail = await plugin.getDetails({ id: `kisskh:series:${upcomingSampleId}` });
+  if (upDetail.item.type !== "series" || upDetail.episodes.length !== 0) throw new Error("old link exposed Upcoming episode rows");
+  let upcomingPlaybackRejected = false;
+  const seededUpcomingEpisodeId = Number((upcomingDetail.episodes || [])[0]?.id);
+  try { await plugin.getStreams({ id: `kisskh:episode:series:${upcomingSampleId}:${seededUpcomingEpisodeId}` }); }
+  catch (error) { upcomingPlaybackRejected = /KISSKH_UPCOMING_NOT_PLAYABLE/.test(String(error && error.message)); }
+  if (!upcomingPlaybackRejected) throw new Error("old Upcoming episode identity still produced stream options");
 
   const liveId = "kisskh:episode:series:10606:201756";
   const streamOptions = await plugin.getStreams({ id: liveId });
   const resolved = await plugin.resolveStreamOption({ id: liveId, token: streamOptions.options[0].token });
-  if (!resolved.streams.length) throw new Error("live playback returned no streams");
-  const additionalPlayback = [];
-  for (const sample of [
-    { title: "Saving Cherry (2026)", type: "series", workId: 10606, episodeId: 230479 },
-    { title: "Against the Gods Season 2", type: "anime", workId: 12814, episodeId: 230456 }
-  ]) {
-    const id = `kisskh:episode:${sample.type}:${sample.workId}:${sample.episodeId}`;
-    const options = await plugin.getStreams({ id });
-    const beforeResolve = extractionRequests.length;
-    const result = await plugin.resolveStreamOption({ id, token: options.options[0].token });
-    if (!result.streams.length) throw new Error(`live playback returned no streams for ${sample.episodeId}`);
-    additionalPlayback.push({
-      title: sample.title,
-      episodeId: sample.episodeId,
-      sourceCount: extractionRequests.length - beforeResolve,
-      streamCount: result.streams.length,
-      type: result.streams[0].type
-    });
-  }
-  const subtitleKey = plugin.__test.generateKkey(201756, "VgV52sWhwvBSf8BsM3BRY9weWiiCbtGp");
-  const subtitleRows = await (await boundedFetch(`https://kisskh.is${plugin.__test.subtitleApiPath(201756, subtitleKey)}`)).json();
-  const arabicRow = subtitleRows.find(row => row.label === "Arabic");
-  if (!arabicRow) throw new Error("live Arabic subtitle missing");
-  const transformedArabic = plugin.__test.transformTxtBody(await (await boundedFetch(arabicRow.src)).text(), true);
+  if (!resolved.streams.length) throw new Error("legacy series playback returned no streams");
+  const subtitles = resolved.streams[0].subtitles;
+  const arabicInline = subtitles.find(row => row.language === "ar" && row.content);
+  if (!arabicInline || !/\d+\n\d{2}:\d{2}:\d{2},\d{3} -->/.test(arabicInline.content)) throw new Error("Arabic inline SRT regressed");
 
   process.stdout.write(JSON.stringify({
-    checkedAt: new Date().toISOString(),
-    origin: "https://kisskh.is",
+    checkedAt: new Date().toISOString(), origin: "https://kisskh.is",
+    statusSemantics: { counts: Object.fromEntries(["0", "1", "2", "3"].map(status => [status, statusPages[status].totalCount])), seriesSplitMatchesAll: true, upcomingTitle: upcomingDetail.title, upcomingId: upcomingSampleId, detailStatus: upcomingDetail.status },
+    upcomingIndex: { seriesCount: Object.keys(upcomingByType["1"]).length, movieCount: Object.keys(upcomingByType["2"]).length, animeCount: Object.keys(upcomingByType["3"]).length, ttlMs: 60000 },
     catalogs: catalogResults,
-    search: { count: search.items.length, firstId: search.items[0].nativeId },
-    details: { id: details.item.nativeId, type: details.item.type, episodeCount: details.episodes.length },
-    playback: { episodeId: 201756, sourceCount: 1, streamCount: resolved.streams.length, type: resolved.streams[0].type },
-    additionalPlayback,
-    subtitles: { listed: subtitleRows.length, languages: subtitleRows.map(row => row.label), arabicDecrypted: /[\u0600-\u06ff]/.test(transformedArabic.text), arabicCueCount: (transformedArabic.text.match(/^\d+$/gm) || []).length, playerVisibleCount: resolved.streams[0].subtitles.length }
+    search: searchCounts,
+    playableSamples,
+    oldUpcomingLink: { workId: upcomingSampleId, episodesVisible: upDetail.episodes.length, playbackRejected: upcomingPlaybackRejected },
+    legacyPlayback: { episodeId: 201756, type: resolved.streams[0].type, subtitleCount: subtitles.length, arabicInlineSrt: true }
   }, null, 2) + "\n");
 }
 

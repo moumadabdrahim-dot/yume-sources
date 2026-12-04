@@ -4,11 +4,14 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.2";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.4";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
   var MAX_EPISODES = 5000;
+  var MAX_UPCOMING_PAGES = 100;
+  var UPCOMING_CACHE_TTL_MS = 60000;
+  var UPCOMING_CACHE = Object.create(null);
   var VIDEO_GUID = "62f176f3bb1b5b8e70e39932ad34a0c7";
   var SUBTITLE_GUID = "VgV52sWhwvBSf8BsM3BRY9weWiiCbtGp";
   var KKEY_AES_KEY_HEX = "4f6bdaa39e2f8cb07f5e722d9edef314";
@@ -48,8 +51,8 @@
       { value: "8", label: "الفلبين" }
     ],
     status: [
-      { value: "0", label: "كل الحالات" }, { value: "1", label: "مستمر" },
-      { value: "2", label: "مكتمل" }, { value: "3", label: "قادم" }
+      { value: "0", label: "كل الأعمال المتاحة" }, { value: "1", label: "مستمر" },
+      { value: "2", label: "مكتمل" }
     ],
     order: [
       { value: "1", label: "الأكثر شعبية" }, { value: "2", label: "آخر تحديث" },
@@ -81,6 +84,10 @@
     if (!host || host === "localhost" || /\.(?:local|internal|lan|home)$/.test(host)) return "";
     if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host)) return "";
     return v;
+  }
+  function isUpcomingStatus(value) {
+    var v = text(value).toLowerCase();
+    return v === "3" || v === "upcoming" || v === "coming soon" || v === "comingsoon" || v === "to be aired" || v === "not aired" || v === "not released";
   }
   function siteUrl(path) { return BASE + path; }
   function encodePairs(pairs) { return pairs.map(function (p) { return encodeURIComponent(p[0]) + "=" + encodeURIComponent(p[1]); }).join("&"); }
@@ -160,10 +167,10 @@
     return value;
   }
 
-  function mapCard(row, forcedType) {
+  function mapCard(row, forcedType, excludedIds) {
     if (!row || typeof row !== "object") return null;
     var id = positiveInt(row.id), title = bounded(row.title, 180);
-    if (!id || !title) return null;
+    if (!id || !title || isUpcomingStatus(row.status) || excludedIds && excludedIds[id]) return null;
     var type = forcedType || sourceTypeToPlugin(row.type, "series");
     var item = { pluginId: PLUGIN_ID, nativeId: workId(type, id), type: type, title: title };
     var poster = safeHttpsUrl(row.thumbnail); if (poster) item.poster = poster;
@@ -171,37 +178,122 @@
     var count = positiveInt(row.episodesCount); if (count) item.badges = [{ text: String(count), kind: "episode" }];
     return item;
   }
-  function mapListPayload(payload, forcedType) {
+  function mapListPayload(payload, forcedType, excludedIds, previouslySeen) {
     if (!payload || typeof payload !== "object" || !Array.isArray(payload.data)) fail("KISSKH_INVALID_LIST_RESPONSE");
     var seen = Object.create(null), items = [];
-    payload.data.slice(0, MAX_ITEMS).forEach(function (row) { var item = mapCard(row, forcedType); if (item && !seen[item.nativeId]) { seen[item.nativeId] = true; items.push(item); } });
+    payload.data.slice(0, MAX_ITEMS).forEach(function (row) {
+      var id = row && positiveInt(row.id);
+      if (id && previouslySeen && previouslySeen[id]) return;
+      var item = mapCard(row, forcedType, excludedIds);
+      if (item && !seen[item.nativeId]) { seen[item.nativeId] = true; items.push(item); }
+    });
     var page = positiveInt(payload.page) || 1, pageSize = positiveInt(payload.pageSize) || items.length, total = Number(payload.totalCount);
     if (!isFinite(total) || total < 0) fail("KISSKH_INVALID_LIST_TOTAL");
     var hasMore = page * pageSize < total;
     return { items: items, page: { nextCursor: hasMore ? String(page + 1) : null, hasMore: hasMore, total: total } };
   }
-  function optionAllowed(key, value) { return FILTERS[key] && FILTERS[key].some(function (option) { return option.value === value; }); }
+  function normalizedFilterValue(key, value) { var v = text(value); return key === "status" && v === "3" ? "0" : v; }
+  function optionAllowed(key, value) { return FILTERS[key] && FILTERS[key].some(function (option) { return option.value === normalizedFilterValue(key, value); }); }
   function catalogQuery(config, cursor, filters) {
     filters = filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
     var selected = { subtitle: config.subtitle, country: config.country, status: config.status, order: config.order };
     Object.keys(filters).forEach(function (key) {
-      if (!Object.prototype.hasOwnProperty.call(selected, key) || !optionAllowed(key, text(filters[key]))) fail("KISSKH_INVALID_FILTER");
-      selected[key] = text(filters[key]);
+      if (!Object.prototype.hasOwnProperty.call(selected, key) || !optionAllowed(key, filters[key])) fail("KISSKH_INVALID_FILTER");
+      selected[key] = normalizedFilterValue(key, filters[key]);
     });
     return "/api/DramaList/List?" + encodePairs([["page", String(pageNumber(cursor))], ["type", config.sourceType], ["sub", selected.subtitle], ["country", selected.country], ["status", selected.status], ["order", selected.order]]);
+  }
+  function selectedStatus(config, filters) {
+    filters = filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
+    return normalizedFilterValue("status", Object.prototype.hasOwnProperty.call(filters, "status") ? filters.status : config.status);
+  }
+  function validateListPage(payload, expectedPage) {
+    if (!payload || typeof payload !== "object" || !Array.isArray(payload.data)) fail("KISSKH_INVALID_LIST_RESPONSE");
+    var page = positiveInt(payload.page), pageSize = positiveInt(payload.pageSize), total = Number(payload.totalCount);
+    if (page !== expectedPage || !pageSize || !isFinite(total) || total < 0) fail("KISSKH_INVALID_LIST_TOTAL");
+    return { page: page, pageSize: pageSize, total: total, hasMore: page * pageSize < total };
+  }
+  function upcomingListQuery(sourceType, page) {
+    return "/api/DramaList/List?" + encodePairs([["page", String(page)], ["type", sourceType], ["sub", "0"], ["country", "0"], ["status", "3"], ["order", "2"]]);
+  }
+  async function loadUpcomingIndex(sourceType) {
+    var first = await requestJson(upcomingListQuery(sourceType, 1), "UPCOMING"), firstMeta = validateListPage(first, 1);
+    var pageCount = Math.ceil(firstMeta.total / firstMeta.pageSize);
+    if (pageCount > MAX_UPCOMING_PAGES) fail("KISSKH_UPCOMING_INDEX_TOO_LARGE");
+    var pages = [first];
+    if (pageCount > 1) {
+      for (var start = 2; start <= pageCount; start += 4) {
+        var requests = [];
+        for (var page = start; page <= Math.min(pageCount, start + 3); page++) requests.push(requestJson(upcomingListQuery(sourceType, page), "UPCOMING"));
+        pages = pages.concat(await Promise.all(requests));
+      }
+    }
+    var ids = Object.create(null), rowCount = 0, uniqueCount = 0, invalidId = false;
+    pages.forEach(function (payload, index) {
+      var meta = validateListPage(payload, index + 1);
+      if (meta.total !== firstMeta.total || meta.pageSize !== firstMeta.pageSize) fail("KISSKH_UPCOMING_INDEX_CHANGED");
+      var expectedCount = Math.min(meta.pageSize, Math.max(0, meta.total - (index * meta.pageSize)));
+      if (payload.data.length !== expectedCount) fail("KISSKH_UPCOMING_INDEX_INCOMPLETE");
+      rowCount += payload.data.length;
+      payload.data.forEach(function (row) {
+        var id = row && positiveInt(row.id);
+        if (!id) invalidId = true;
+        else if (!ids[id]) { ids[id] = true; uniqueCount++; }
+      });
+    });
+    if (rowCount !== firstMeta.total || uniqueCount !== firstMeta.total || invalidId) fail("KISSKH_UPCOMING_INDEX_INCOMPLETE");
+    return ids;
+  }
+  async function upcomingIndex(sourceType) {
+    var key = String(sourceType), now = Date.now(), cached = UPCOMING_CACHE[key];
+    if (cached && cached.expiresAt > now) return cached.promise;
+    var entry = { expiresAt: now + UPCOMING_CACHE_TTL_MS };
+    entry.promise = loadUpcomingIndex(key).catch(function (error) { if (UPCOMING_CACHE[key] === entry) delete UPCOMING_CACHE[key]; throw error; });
+    UPCOMING_CACHE[key] = entry;
+    return entry.promise;
+  }
+  function parseCatalogCursor(cursor) {
+    if (cursor == null || cursor === "") return { page: 1, seen: Object.create(null), seenIds: [] };
+    var value = text(cursor);
+    if (/^[1-9][0-9]{0,5}$/.test(value)) return { page: Number(value), seen: Object.create(null), seenIds: [] };
+    if (value.length > 200000 || value.slice(0, 3) !== "k4:") fail("KISSKH_INVALID_CURSOR");
+    var state; try { state = JSON.parse(decodeURIComponent(value.slice(3))); } catch (_) { fail("KISSKH_INVALID_CURSOR"); }
+    if (!state || state.v !== 1 || !positiveInt(state.page) || !Array.isArray(state.seen) || state.seen.length > 100000) fail("KISSKH_INVALID_CURSOR");
+    var seen = Object.create(null), seenIds = [];
+    state.seen.forEach(function (value) { var id = positiveInt(value); if (!id) fail("KISSKH_INVALID_CURSOR"); if (!seen[id]) { seen[id] = true; seenIds.push(id); } });
+    return { page: state.page, seen: seen, seenIds: seenIds };
+  }
+  function makeCatalogCursor(page, seenIds) { return "k4:" + encodeURIComponent(JSON.stringify({ v: 1, page: page, seen: seenIds })); }
+  function addPageIds(payload, state) {
+    payload.data.forEach(function (row) { var id = row && positiveInt(row.id); if (id && !state.seen[id]) { state.seen[id] = true; state.seenIds.push(id); } });
   }
   async function getCatalog(args) {
     args = args || {}; var id = text(args.catalogId), config = CATALOGS[id]; if (!config) fail("KISSKH_UNKNOWN_CATALOG");
     if (text(args.type) !== config.type) fail("KISSKH_CATALOG_TYPE_MISMATCH");
-    var result = mapListPayload(await requestJson(catalogQuery(config, args.cursor, args.filters), "CATALOG"), config.type);
-    return { catalogId: id, items: result.items, page: result.page };
+    var status = selectedStatus(config, args.filters), state = parseCatalogCursor(args.cursor), excluded = status === "0" ? await upcomingIndex(config.sourceType) : null;
+    var payload, meta, items = [], scanned = 0;
+    do {
+      payload = await requestJson(catalogQuery(config, String(state.page), args.filters), "CATALOG");
+      meta = validateListPage(payload, state.page);
+      var mapped = mapListPayload(payload, config.type, excluded, state.seen);
+      items = mapped.items;
+      addPageIds(payload, state);
+      state.page++;
+      scanned++;
+      if (items.length || !meta.hasMore) break;
+    } while (scanned < MAX_UPCOMING_PAGES);
+    if (!payload) fail("KISSKH_INVALID_LIST_RESPONSE");
+    var nextCursor = meta.hasMore ? makeCatalogCursor(state.page, state.seenIds) : null;
+    var pageResult = { nextCursor: nextCursor, hasMore: meta.hasMore };
+    if (status !== "0") pageResult.total = meta.total;
+    return { catalogId: id, items: items, page: pageResult };
   }
   async function getHome() {
     var sections = [];
     for (var i = 0; i < HOME_IDS.length; i++) {
       var id = HOME_IDS[i], config = CATALOGS[id];
       try {
-        var result = mapListPayload(await requestJson(catalogQuery(config, null, null), "HOME"), config.type);
+        var result = await getCatalog({ catalogId: id, type: config.type });
         if (result.items.length) sections.push({ id: id, title: config.title, items: result.items, hasMore: result.page.hasMore, nextPage: result.page.nextCursor });
       } catch (_) { /* One failed catalog must not erase the other home sections. */ }
     }
@@ -219,21 +311,26 @@
     if (id === "korean-drama" || id === "chinese-drama") keys = ["subtitle", "status", "order"];
     if (id === "ongoing-series") keys = ["subtitle", "country", "order"];
     var selected = args.selectedFilters && typeof args.selectedFilters === "object" ? args.selectedFilters : {};
-    Object.keys(selected).forEach(function (key) { if (keys.indexOf(key) < 0 || !optionAllowed(key, text(selected[key]))) fail("KISSKH_INVALID_FILTER"); });
+    Object.keys(selected).forEach(function (key) { if (keys.indexOf(key) < 0 || !optionAllowed(key, selected[key])) fail("KISSKH_INVALID_FILTER"); });
     return { catalogId: id, filters: keys.map(filterDefinition) };
   }
-  function mapSearchPayload(payload, type) {
+  function mapSearchPayload(payload, type, excludedIds) {
     if (!Array.isArray(payload)) fail("KISSKH_INVALID_SEARCH_RESPONSE");
     var seen = Object.create(null), items = [];
-    payload.slice(0, MAX_ITEMS).forEach(function (row) { var item = mapCard(row, type); if (item && !seen[item.nativeId]) { seen[item.nativeId] = true; items.push(item); } });
+    payload.slice(0, MAX_ITEMS).forEach(function (row) { var item = mapCard(row, type, excludedIds); if (item && !seen[item.nativeId]) { seen[item.nativeId] = true; items.push(item); } });
     return items;
   }
   async function search(args) {
     args = args || {}; var query = bounded(args.query, 200); if (!query) fail("KISSKH_SEARCH_QUERY_REQUIRED");
     if (args.cursor != null && text(args.cursor)) fail("KISSKH_SEARCH_PAGINATION_UNSUPPORTED");
     var groupId = text(args.groupId), group = SEARCH_GROUPS[groupId]; if (!group) fail("KISSKH_UNKNOWN_SEARCH_GROUP");
-    var payload = await requestJson("/api/DramaList/Search?" + encodePairs([["q", query], ["type", group.sourceType]]), "SEARCH");
-    return { groupId: groupId, items: mapSearchPayload(payload, group.type), page: { nextCursor: null, hasMore: false, total: Array.isArray(payload) ? payload.length : 0 } };
+    var results = await Promise.all([
+      requestJson("/api/DramaList/Search?" + encodePairs([["q", query], ["type", group.sourceType]]), "SEARCH"),
+      upcomingIndex(group.sourceType)
+    ]);
+    var payload = results[0], excluded = results[1];
+    var items = mapSearchPayload(payload, group.type, excluded);
+    return { groupId: groupId, items: items, page: { nextCursor: null, hasMore: false, total: items.length } };
   }
 
   function mapEpisodes(rows, parentType, work) {
@@ -260,19 +357,26 @@
     });
     return records;
   }
+  function validateWorkDetails(payload, requested) {
+    if (!payload || typeof payload !== "object" || positiveInt(payload.id) !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
+    if (sourceTypeToPlugin(payload.type, requested.type) !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
+    if (isUpcomingStatus(payload.status)) fail("KISSKH_UPCOMING_NOT_PLAYABLE");
+    return payload;
+  }
   function mapDetailsPayload(payload, requested) {
     if (!payload || typeof payload !== "object") fail("KISSKH_INVALID_DETAILS_RESPONSE");
     var id = positiveInt(payload.id); if (!id || id !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
     var actualType = sourceTypeToPlugin(payload.type, requested.type);
     if (actualType !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
     var title = bounded(payload.title, 180); if (!title) fail("KISSKH_DETAILS_TITLE_MISSING");
-    var movieRecords = requested.type === "movie" ? moviePlaybackRecords(payload.episodes) : [];
+    var upcoming = isUpcomingStatus(payload.status);
+    var movieRecords = requested.type === "movie" && !upcoming ? moviePlaybackRecords(payload.episodes) : [];
     var item = { pluginId: PLUGIN_ID, nativeId: workId(requested.type, id), type: requested.type, title: title, hasParentStreams: requested.type === "movie" && movieRecords.length > 0 };
     var poster = safeHttpsUrl(payload.thumbnail); if (poster) item.poster = poster;
     var description = bounded(payload.description, 12000); if (description) item.description = description;
     var year = yearFrom(payload.releaseDate) || yearFrom(title); if (year) item.year = year;
     var genres = [bounded(payload.country, 80), bounded(payload.status, 80), bounded(payload.type, 80)].filter(function (v) { return !!v; }); if (genres.length) item.genres = genres;
-    return { item: item, episodes: requested.type === "movie" ? [] : mapEpisodes(payload.episodes, requested.type, id) };
+    return { item: item, episodes: requested.type === "movie" || upcoming ? [] : mapEpisodes(payload.episodes, requested.type, id) };
   }
   async function getDetails(args) {
     var requested = parseWorkId(args && args.id);
@@ -303,16 +407,15 @@
     if (/^kisskh:movie:/.test(id)) {
       var movie = parseWorkId(id);
       if (movie.type !== "movie") fail("KISSKH_INVALID_WORK_ID");
-      var details = await requestJson("/api/DramaList/Drama/" + movie.id + "?isq=false", "DETAILS");
-      if (!details || typeof details !== "object" || positiveInt(details.id) !== movie.id) fail("KISSKH_DETAILS_ID_MISMATCH");
-      if (sourceTypeToPlugin(details.type, "series") !== "movie") fail("KISSKH_DETAILS_TYPE_MISMATCH");
+      var details = validateWorkDetails(await requestJson("/api/DramaList/Drama/" + movie.id + "?isq=false", "DETAILS"), movie);
       records = moviePlaybackRecords(details.episodes);
       if (!records.length) fail("KISSKH_MOVIE_VIDEO_NOT_FOUND");
       return { streams: [], options: records.map(function (record, index) {
         return { pluginId: PLUGIN_ID, nativeId: id, token: streamToken(id, record.videoId), title: records.length > 1 ? "الفيلم - النسخة " + (index + 1) : "الفيلم", name: "سيرفر Kisskh", provider: "Kisskh" };
       }) };
     }
-    parseEpisodeId(id);
+    var episode = parseEpisodeId(id), parent = { type: episode.parentType, id: episode.workId };
+    validateWorkDetails(await requestJson("/api/DramaList/Drama/" + parent.id + "?isq=false", "DETAILS"), parent);
     return { streams: [], options: [{ pluginId: PLUGIN_ID, nativeId: id, token: streamToken(id), title: "سيرفر Kisskh", name: "السيرفر الرئيسي", provider: "Kisskh" }] };
   }
   function normalizeLanguage(label) {
@@ -414,12 +517,9 @@
   }
   async function resolveStreamOption(args) {
     var id = text(args && args.id), token = parseStreamToken(args && args.token, id), episode = token.v === 2 ? token.videoId : token.episodeId;
-    if (token.v === 2) {
-      var movie = parseWorkId(id), details = await requestJson("/api/DramaList/Drama/" + movie.id + "?isq=false", "DETAILS");
-      if (!details || typeof details !== "object" || positiveInt(details.id) !== movie.id) fail("KISSKH_DETAILS_ID_MISMATCH");
-      if (sourceTypeToPlugin(details.type, "series") !== "movie") fail("KISSKH_DETAILS_TYPE_MISMATCH");
-      if (!moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
-    }
+    var requested = token.v === 2 ? parseWorkId(id) : (function () { var parsed = parseEpisodeId(id); return { type: parsed.parentType, id: parsed.workId }; })();
+    var details = validateWorkDetails(await requestJson("/api/DramaList/Drama/" + requested.id + "?isq=false", "DETAILS"), requested);
+    if (token.v === 2 && !moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
     var referer = BASE + "/", videoKey = generateKkey(episode, VIDEO_GUID), subtitleKey = generateKkey(episode, SUBTITLE_GUID);
     var episodePayload = await requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer);
     var subtitlePayload;
@@ -445,10 +545,10 @@
   if (root && root.module) root.module.exports = plugin;
   if (root && root.__YUME_KISSKH_TESTING__ && root.module) root.module.exports.__test = {
     mapCard: mapCard, mapListPayload: mapListPayload, mapSearchPayload: mapSearchPayload,
-    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, mapSubtitleRows: mapSubtitleRows,
+    mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, isUpcomingStatus: isUpcomingStatus, upcomingIndex: upcomingIndex, mapSubtitleRows: mapSubtitleRows,
     mapExtractedStreams: mapExtractedStreams, normalizeLanguage: normalizeLanguage,
     subtitleFormat: subtitleFormat, workId: workId, parseWorkId: parseWorkId,
-    episodeId: episodeId, parseEpisodeId: parseEpisodeId, catalogQuery: catalogQuery,
+    episodeId: episodeId, parseEpisodeId: parseEpisodeId, catalogQuery: catalogQuery, parseCatalogCursor: parseCatalogCursor, makeCatalogCursor: makeCatalogCursor,
     parseStreamToken: parseStreamToken, catalogs: CATALOGS, homeIds: HOME_IDS.slice(), filters: FILTERS,
     djb2Hash: djb2Hash, generateV25Kkey: generateV25Kkey, generateKkey: generateKkey,
     episodeApiPath: episodeApiPath, subtitleApiPath: subtitleApiPath, directSourceRows: directSourceRows,

@@ -1,7 +1,7 @@
 {
   "name": "Kisskh",
-  "version": "0.1.0-rc.3",
-  "description": "مكتبة Kisskh المصرح بها مع تصفح الأفلام والمسلسلات والأنمي وتشغيلها.",
+  "version": "0.1.0-rc.4",
+  "description": "مكتبة Kisskh المصرح بها مع استبعاد الأعمال القادمة.",
   "apiVersion": 2,
   "scrapers": [
     {
@@ -9,7 +9,7 @@
       "pluginId": "kisskh",
       "name": "Kisskh",
       "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
-      "version": "0.1.0-rc.3",
+      "version": "0.1.0-rc.4",
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,

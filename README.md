@@ -8,7 +8,7 @@ is the legacy OscarTV manifest and is not a central index of all plugins.
 ## Kisskh
 
 - ID: `kisskh`
-- Version: `0.1.0-rc.9` (release candidate)
+- Version: `0.1.0-rc.10` (release candidate)
 - Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
 - Runtime: `plugins/kisskh/kisskh.js`
 - Local tests: `node --test tests/kisskh.test.cjs`
@@ -27,6 +27,15 @@ recognized type, the mapper now rejects a mismatch with the requested catalog
 or search group. Kisskh's Search endpoint ignores the subtitle filter, so
 search remains general; the plugin does not claim Arabic-only search. Live
 checks use public episode data and do not download complete video files.
+
+rc.10 filters explicit 18+ ratings/adult flags/adult tags and the Kisskh
+`Uncensored` label from catalog and search cards, and rechecks details before
+showing details or permitting legacy stream tokens. A bounded metadata-only
+probe confirmed Search returns `Laplap` (ID `14165`) with `label: " Uncensored"`;
+the details response omits that label, so the ID is also explicitly blocked.
+This is a conservative partial safeguard, not a guarantee that Kisskh exposes
+reliable age metadata for every adult work; unknown or unlabeled items cannot be
+reliably classified from the observed API schema.
 
 ## OscarTV
 

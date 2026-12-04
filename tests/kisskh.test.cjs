@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.9 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.10 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.9");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.9");
+  assert.equal(manifest.version, "0.1.0-rc.10");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.10");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -227,6 +227,74 @@ test("catalog fixture maps live paging and upgrades poster HTTPS", () => {
   assert.equal(mapped.items[0].nativeId, "kisskh:series:14187");
   assert.match(mapped.items[0].poster, /^https:\/\//);
   assert.deepEqual(plain(mapped.page), { nextCursor: "2", hasMore: true, total: 1779 });
+});
+
+test("adult classifier blocks only explicit trusted indicators and the verified Laplap id", () => {
+  const classify = loadPlugin().__test.classifyAdultContent;
+  const blocked = [
+    [{ id: 1, ageRating: "18+" }, "explicit_18_plus_rating"],
+    [{ id: 2, contentRating: "NC-17" }, "explicit_18_plus_rating"],
+    [{ id: 3, certification: "R18" }, "explicit_18_plus_rating"],
+    [{ id: 15, rating: "18+" }, "explicit_18_plus_rating"],
+    [{ id: 4, adult: true }, "explicit_adult_flag"],
+    [{ id: 5, isAdult: "yes" }, "explicit_adult_flag"],
+    [{ id: 6, mature: true }, "explicit_adult_flag"],
+    [{ id: 7, tags: ["Drama", { name: "Adult" }] }, "explicit_adult_tag"],
+    [{ id: 8, genres: ["romance", "Erotic"] }, "explicit_adult_tag"],
+    [{ id: 9, label: " Uncensored " }, "uncensored_label"],
+    [{ id: 14165, title: "Laplap (2026)", label: null }, "verified_adult_work_id"]
+  ];
+  for (const [row, reason] of blocked) assert.deepEqual(plain(classify(row)), { blocked: true, reason });
+  const safe = [
+    { id: 10, title: "Romance 18", genres: ["romance", "drama"], rating: "8.7" },
+    { id: 11, title: "Uncut ver.", label: "Uncut" },
+    { id: 12, title: "Normal title", ageRating: null, contentRating: "TV-14", adult: false },
+    { id: 13, title: "Missing metadata" },
+    { id: 14, title: "Uncensored maybe", label: "uncensored (check source)" }
+  ];
+  for (const row of safe) assert.deepEqual(plain(classify(row)), { blocked: false, reason: "no_trusted_adult_signal" });
+});
+
+test("adult rows are removed from catalog and search mapping before cards are built", () => {
+  const t = loadPlugin().__test;
+  const rows = [
+    { id: 14165, title: "Laplap (2026)", label: " Uncensored" },
+    { id: 22, title: "A safe romance", genres: ["romance"], rating: "8.1" }
+  ];
+  const page = t.mapListPayload({ page: 1, pageSize: 2, totalCount: 20, data: rows }, "movie");
+  assert.deepEqual(plain(page.items.map(row => row.nativeId)), ["kisskh:movie:22"]);
+  assert.equal(page.page.total, 20);
+  assert.deepEqual(plain(t.mapSearchPayload(rows, "movie").map(row => row.nativeId)), ["kisskh:movie:22"]);
+  assert.equal(t.mapCard(rows[0], "movie"), null);
+});
+
+test("adult filtering advances catalog pagination without skipping later safe rows", async () => {
+  const calls = [];
+  const plugin = loadPlugin(withEmptyUpcoming(async rawUrl => {
+    const url = new URL(rawUrl); calls.push(url);
+    const page = Number(url.searchParams.get("page"));
+    if (page === 1) return response({ page, pageSize: 2, totalCount: 4, data: [{ id: 14165, title: "Laplap", label: "Uncensored" }, { id: 30, title: "Adult title", ageRating: "18+" }] });
+    return response({ page, pageSize: 2, totalCount: 4, data: [{ id: 31, title: "Safe romance", genres: ["romance"] }, { id: 32, title: "Safe drama" }] });
+  }));
+  const first = await plugin.getCatalog({ catalogId: "arabic-movies", type: "movie" });
+  assert.deepEqual(plain(first.items.map(row => row.nativeId)), ["kisskh:movie:31", "kisskh:movie:32"]);
+  assert.equal(first.page.hasMore, false);
+  assert.deepEqual(calls.filter(url => url.searchParams.has("country") && url.searchParams.get("status") !== "3").map(url => url.searchParams.get("page")), ["1", "2"]);
+});
+
+test("Laplap is blocked from details, old stream tokens, and media endpoint requests", async () => {
+  const laplap = { id: 14165, title: "Laplap (2026)", type: "Movie", label: null, status: "Completed", country: "Philippines", episodes: [{ id: 229835, number: 1 }] };
+  for (const operation of ["getDetails", "getStreams", "resolveStreamOption"]) {
+    const calls = [];
+    const plugin = loadPlugin(async url => { calls.push(String(url)); return response(laplap); });
+    const args = operation === "resolveStreamOption"
+      ? { id: "kisskh:movie:14165", token: JSON.stringify({ v: 2, kind: "movie", id: "kisskh:movie:14165", workId: 14165, videoId: 229835 }) }
+      : { id: "kisskh:movie:14165" };
+    await rejectsCode(plugin[operation](args), "KISSKH_ADULT_CONTENT_BLOCKED");
+    assert.equal(calls.length, 1, `${operation} should make only the metadata lookup`);
+    assert.match(calls[0], /\/api\/DramaList\/Drama\/14165/);
+    assert.ok(calls.every(url => !/\/Episode\/|\/Sub\//.test(url)));
+  }
 });
 
 test("catalog mapping preserves source episode count as a badge", () => {

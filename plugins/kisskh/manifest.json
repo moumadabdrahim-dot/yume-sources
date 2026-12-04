@@ -1,7 +1,7 @@
 {
   "name": "Kisskh",
-  "version": "0.1.0-rc.9",
-  "description": "كتالوجات Kisskh للأفلام والمسلسلات مع فصل الأنمي عن الاستكشاف؛ البحث يبقى عامًا.",
+  "version": "0.1.0-rc.10",
+  "description": "كتالوجات Kisskh للأفلام والمسلسلات مع استبعاد المحتوى المعرّف للبالغين.",
   "apiVersion": 2,
   "scrapers": [
     {
@@ -9,7 +9,7 @@
       "pluginId": "kisskh",
       "name": "Kisskh",
       "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
-      "version": "0.1.0-rc.9",
+      "version": "0.1.0-rc.10",
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,

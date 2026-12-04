@@ -4,7 +4,7 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.7";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.10";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
@@ -12,6 +12,7 @@
   var MAX_UPCOMING_PAGES = 100;
   var UPCOMING_CACHE_TTL_MS = 60000;
   var UPCOMING_CACHE = Object.create(null);
+  var KNOWN_ADULT_WORK_IDS = { "14165": true };
   var VIDEO_GUID = "62f176f3bb1b5b8e70e39932ad34a0c7";
   var SUBTITLE_GUID = "VgV52sWhwvBSf8BsM3BRY9weWiiCbtGp";
   var KKEY_AES_KEY_HEX = "4f6bdaa39e2f8cb07f5e722d9edef314";
@@ -161,6 +162,39 @@
   function sourceTypeToPlugin(value, fallback) {
     return sourceTypeFromPayload(value) || fallback || "series";
   }
+  function adultRatingValue(value) {
+    var v = text(value).toLowerCase().replace(/[‐‑‒–—]/g, "-").replace(/\s+/g, " ").trim();
+    return /^(?:18\+?|18\s*plus|18\s*and\s*over|18\s*years?\s*(?:old|and\s*over)?|r18\+?|nc-?17|21\+|21\s*plus|adult|adults?\s*only|mature\s*18\+?)$/.test(v);
+  }
+  function explicitAdultTag(value) {
+    var v = text(value).toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+    return /^(?:adult|adults only|mature|18\+|18 plus|nc 17|r18|erotic|pornographic|porn|uncensored)$/.test(v);
+  }
+  function tagRows(value) {
+    if (Array.isArray(value)) return value.map(function (entry) { return entry && typeof entry === "object" ? (entry.name || entry.label || entry.value) : entry; });
+    return typeof value === "string" ? value.split(/[,;|]/) : [];
+  }
+  function classifyAdultContent(row) {
+    row = row && typeof row === "object" ? row : {};
+    var id = positiveInt(row.id);
+    if (id && KNOWN_ADULT_WORK_IDS[String(id)]) return { blocked: true, reason: "verified_adult_work_id" };
+    if ([row.isAdult, row.adult, row.mature].some(function (value) { return value === true || typeof value === "string" && /^(?:true|yes)$/i.test(text(value)); })) {
+      return { blocked: true, reason: "explicit_adult_flag" };
+    }
+    var ratingFields = [row.ageRating, row.age_rating, row.contentRating, row.content_rating, row.certification, row.rating];
+    if (ratingFields.some(adultRatingValue)) return { blocked: true, reason: "explicit_18_plus_rating" };
+    if ([].concat(tagRows(row.genres), tagRows(row.tags), tagRows(row.warnings)).some(explicitAdultTag)) {
+      return { blocked: true, reason: "explicit_adult_tag" };
+    }
+    // Kisskh's Search API returns the exact "Uncensored" label; the word "Uncut" is not equivalent.
+    if (/^uncensored$/i.test(text(row.label))) return { blocked: true, reason: "uncensored_label" };
+    return { blocked: false, reason: "no_trusted_adult_signal" };
+  }
+  function assertNotAdultContent(row) {
+    var decision = classifyAdultContent(row);
+    if (decision.blocked) fail("KISSKH_ADULT_CONTENT_BLOCKED");
+    return decision;
+  }
   function kindFor(type) { return type === "movie" ? "movie" : (type === "anime" ? "anime" : "series"); }
   function workId(type, id) { var n = positiveInt(id); if (!n) fail("KISSKH_INVALID_WORK_ID"); return "kisskh:" + kindFor(type) + ":" + n; }
   function parseWorkId(value) { var m = /^kisskh:(movie|series|anime):([1-9][0-9]{0,11})$/.exec(text(value)); if (!m) fail("KISSKH_INVALID_WORK_ID"); return { type: m[1], id: Number(m[2]) }; }
@@ -187,6 +221,7 @@
 
   function mapCard(row, forcedType, excludedIds) {
     if (!row || typeof row !== "object") return null;
+    if (classifyAdultContent(row).blocked) return null;
     var id = positiveInt(row.id), titles = mappedTitleFields(row.title, row), title = titles.title;
     if (!id || !title || isUpcomingStatus(row.status) || excludedIds && excludedIds[id]) return null;
     var sourceType = sourceTypeFromPayload(row.type);
@@ -384,6 +419,7 @@
   }
   function validateWorkDetails(payload, requested) {
     if (!payload || typeof payload !== "object" || positiveInt(payload.id) !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
+    assertNotAdultContent(payload);
     if (sourceTypeToPlugin(payload.type, requested.type) !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
     if (isUpcomingStatus(payload.status)) fail("KISSKH_UPCOMING_NOT_PLAYABLE");
     return payload;
@@ -391,6 +427,7 @@
   function mapDetailsPayload(payload, requested) {
     if (!payload || typeof payload !== "object") fail("KISSKH_INVALID_DETAILS_RESPONSE");
     var id = positiveInt(payload.id); if (!id || id !== requested.id) fail("KISSKH_DETAILS_ID_MISMATCH");
+    assertNotAdultContent(payload);
     var actualType = sourceTypeToPlugin(payload.type, requested.type);
     if (actualType !== requested.type) fail("KISSKH_DETAILS_TYPE_MISMATCH");
     var titles = mappedTitleFields(payload.title, payload), title = titles.title; if (!title) fail("KISSKH_DETAILS_TITLE_MISSING");
@@ -571,6 +608,7 @@
   if (root && root.module) root.module.exports = plugin;
   if (root && root.__YUME_KISSKH_TESTING__ && root.module) root.module.exports.__test = {
     mapCard: mapCard, mapListPayload: mapListPayload, mapSearchPayload: mapSearchPayload,
+    classifyAdultContent: classifyAdultContent,
     mapDetailsPayload: mapDetailsPayload, mapEpisodes: mapEpisodes, moviePlaybackRecords: moviePlaybackRecords, isUpcomingStatus: isUpcomingStatus, upcomingIndex: upcomingIndex, mapSubtitleRows: mapSubtitleRows, normalizeMediaTitle: normalizeMediaTitle,
     mapExtractedStreams: mapExtractedStreams, normalizeLanguage: normalizeLanguage,
     subtitleFormat: subtitleFormat, workId: workId, parseWorkId: parseWorkId,

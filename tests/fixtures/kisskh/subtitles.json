@@ -1,0 +1,15 @@
+{
+  "_meta": {
+    "source": "Schema reconstructed from authorized static analysis of KisskhProvider v25 and the official Kisskh web client; URLs are intentionally synthetic.",
+    "capturedAt": "2026-12-03T14:15:00+01:00",
+    "live": false
+  },
+  "rows": [
+    {"src":"https://subs.example.invalid/e1-ar.srt","label":"Arabic"},
+    {"src":"https://subs.example.invalid/e1-en.vtt","label":"English"},
+    {"src":"https://subs.example.invalid/e1-ar-alt.ass","label":"Arabic"},
+    {"src":"https://subs.example.invalid/e1-ja.ssa","label":"Japanese"},
+    {"src":"https://subs.example.invalid/e1-th.ttml","label":"Thai"},
+    {"src":"https://subs.example.invalid/e1-id.txt","label":"Indonesia","headers":{"Referer":"https://subs.example.invalid/"}}
+  ]
+}

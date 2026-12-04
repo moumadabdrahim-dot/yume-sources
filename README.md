@@ -1,4 +1,24 @@
-# OscarTV Yume plugin
+# Yume source plugins
+
+This repository publishes Yume Plugin API v2 sources. Each plugin has its own
+manifest URL under `plugins/<id>/manifest.json`; add that manifest URL in YumeTV
+to install or update the corresponding source. The repository-root `manifest.json`
+is the legacy OscarTV manifest and is not a central index of all plugins.
+
+## Kisskh
+
+- ID: `kisskh`
+- Version: `0.1.0-rc.2` (release candidate)
+- Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
+- Runtime: `plugins/kisskh/kisskh.js`
+- Local tests: `node --test tests/kisskh.test.cjs`
+- Bounded live smoke: `node tests/kisskh-live-smoke.cjs`
+
+The Kisskh plugin provides seven catalogs, search, details, episodes, stream
+resolution, and inline SRT subtitles. Live checks use public episode data and do
+not download complete video files.
+
+## OscarTV
 
 This repository publishes the OscarTV plugin for Yume Plugin API v2. Production executes the single-file plugin in Yume's QuickJS runtime using its built-in `fetch`, `CryptoJS`, and Cheerio-compatible bridge. Node.js is used only for local and live smoke tests.
 

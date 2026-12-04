@@ -1,0 +1,30 @@
+{
+  "_meta": {
+    "source": "GET https://kisskh.is/api/DramaList/List?page=1&type=1&sub=10&country=1&status=0&order=2",
+    "capturedAt": "2026-12-03T14:15:00+01:00",
+    "note": "Authorized live response reduced to two non-sensitive rows."
+  },
+  "response": {
+    "page": 1,
+    "pageSize": 10,
+    "totalCount": 1779,
+    "data": [
+      {
+        "episodesCount": 4,
+        "label": "",
+        "favoriteID": 0,
+        "thumbnail": "http://wsrv.nl/?url=pic4.iqiyipic.com/image/20261202/example.jpg",
+        "id": 14187,
+        "title": "Yunchu's Vengeance (2026)"
+      },
+      {
+        "episodesCount": 18,
+        "label": "",
+        "favoriteID": 0,
+        "thumbnail": "https://example.invalid/redacted-poster.jpg",
+        "id": 13880,
+        "title": "Fool in Love (Uncut ver.)"
+      }
+    ]
+  }
+}

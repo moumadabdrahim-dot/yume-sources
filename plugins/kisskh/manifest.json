@@ -1,0 +1,37 @@
+{
+  "name": "Kisskh",
+  "version": "0.1.0-rc.2",
+  "description": "مكتبة Kisskh المصرح بها مع التصفح والبحث والتفاصيل والحلقات.",
+  "apiVersion": 2,
+  "scrapers": [
+    {
+      "id": "kisskh",
+      "pluginId": "kisskh",
+      "name": "Kisskh",
+      "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
+      "version": "0.1.0-rc.2",
+      "filename": "kisskh.js",
+      "supportedTypes": ["movie", "tv", "anime"],
+      "enabled": true,
+      "autoInstall": false,
+      "hasSettings": false,
+      "contentLanguage": ["ar", "en"],
+      "apiVersion": 2,
+      "capabilities": ["home", "search", "details", "streams"],
+      "catalogs": [
+        {"id":"latest-arabic-series","type":"series","title":"أحدث المسلسلات المترجمة بالعربية","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"country","kind":"select","label":"الدولة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":10,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"arabic-movies","type":"movie","title":"الأفلام المترجمة بالعربية","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"country","kind":"select","label":"الدولة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":20,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"korean-drama","type":"series","title":"الدراما الكورية","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":30,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"chinese-drama","type":"series","title":"الدراما الصينية","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"popular-series","type":"series","title":"المسلسلات الأكثر شعبية","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"country","kind":"select","label":"الدولة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"ongoing-series","type":"series","title":"المسلسلات المستمرة","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"country","kind":"select","label":"الدولة","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
+        {"id":"latest-anime","type":"anime","title":"أحدث الأنمي","capabilities":["home","browse","pagination"],"filters":[{"key":"subtitle","kind":"select","label":"لغة الترجمة","dynamic":true,"options":[]},{"key":"country","kind":"select","label":"الدولة","dynamic":true,"options":[]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":true,"options":[]},{"key":"order","kind":"select","label":"الترتيب","dynamic":true,"options":[]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"landscape"}}
+      ],
+      "searchGroups": [
+        {"id":"series","title":"مسلسلات Kisskh","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"landscape"}},
+        {"id":"movies","title":"أفلام Kisskh","types":["movie"],"pagination":false,"displayType":"movie","presentation":{"posterShape":"landscape"}},
+        {"id":"anime","title":"أنمي Kisskh","types":["anime"],"pagination":false,"displayType":"series","presentation":{"posterShape":"landscape"}}
+      ]
+    }
+  ]
+}

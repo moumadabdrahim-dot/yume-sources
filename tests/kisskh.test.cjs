@@ -1,0 +1,423 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const crypto = require("node:crypto");
+
+const root = path.resolve(__dirname, "..");
+const pluginSource = fs.readFileSync(path.join(root, "plugins", "kisskh", "kisskh.js"), "utf8");
+const manifest = JSON.parse(fs.readFileSync(path.join(root, "plugins", "kisskh", "manifest.json"), "utf8"));
+const catalogFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "kisskh", "catalog-page.json"), "utf8")).response;
+const detailsFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "kisskh", "details.json"), "utf8")).response;
+const subtitleFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "kisskh", "subtitles.json"), "utf8")).rows;
+const keyFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "kisskh", "kkey-vectors.json"), "utf8")).vectors;
+const txtFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "kisskh", "txt-v25.json"), "utf8"));
+
+function wordArray(bytes) {
+  const value = Buffer.from(bytes), words = [];
+  for (let i = 0; i < value.length; i++) words[i >>> 2] = (words[i >>> 2] || 0) | (value[i] << (24 - (i % 4) * 8));
+  return { words, sigBytes: value.length, _bytes: value, toString(encoder) { return encoder ? encoder.stringify(this) : value.toString("hex"); } };
+}
+function bytesOf(value) {
+  if (value && Buffer.isBuffer(value._bytes)) return value._bytes;
+  const bytes = Buffer.alloc(value.sigBytes);
+  for (let i = 0; i < value.sigBytes; i++) bytes[i] = (value.words[i >>> 2] >>> (24 - (i % 4) * 8)) & 255;
+  return bytes;
+}
+const CryptoJS = {
+  enc: {
+    Utf8: { parse: value => wordArray(Buffer.from(String(value), "utf8")), stringify: value => bytesOf(value).toString("utf8") },
+    Latin1: { parse: value => wordArray(Buffer.from(String(value), "latin1")), stringify: value => bytesOf(value).toString("latin1") },
+    Hex: { parse: value => wordArray(Buffer.from(String(value), "hex")), stringify: value => bytesOf(value).toString("hex") },
+    Base64: { parse: value => wordArray(Buffer.from(String(value), "base64")), stringify: value => bytesOf(value).toString("base64") }
+  },
+  mode: { CBC: "CBC" }, pad: { NoPadding: "NoPadding", Pkcs7: "Pkcs7" },
+  AES: {
+    encrypt(value, key, options) {
+      const cipher = crypto.createCipheriv("aes-128-cbc", bytesOf(key), bytesOf(options.iv));
+      cipher.setAutoPadding(options.padding !== "NoPadding");
+      return { ciphertext: wordArray(Buffer.concat([cipher.update(bytesOf(value)), cipher.final()])) };
+    },
+    decrypt(value, key, options) {
+      const decipher = crypto.createDecipheriv("aes-128-cbc", bytesOf(key), bytesOf(options.iv));
+      decipher.setAutoPadding(options.padding !== "NoPadding");
+      return wordArray(Buffer.concat([decipher.update(bytesOf(value.ciphertext || value)), decipher.final()]));
+    }
+  }
+};
+
+function response(body, status = 200, contentType = "application/json; charset=utf-8") {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    url: "https://kisskh.is/api/test",
+    headers: { get(name) { return String(name).toLowerCase() === "content-type" ? contentType : null; } },
+    async text() { return typeof body === "string" ? body : JSON.stringify(body); }
+  };
+}
+
+function loadPlugin(fetchImpl = async () => response({}), extractor) {
+  const context = {
+    module: { exports: {} }, console, JSON, Promise, Date, Math, Number, String, Object, Array, RegExp,
+    encodeURIComponent, decodeURIComponent, isFinite, setTimeout, clearTimeout,
+    fetch: fetchImpl, CryptoJS,
+    __YUME_KISSKH_TESTING__: true
+  };
+  if (extractor) context.__yume_extract_v1 = extractor;
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(pluginSource, context, { filename: "kisskh.js" });
+  return context.module.exports;
+}
+
+function plain(value) { return JSON.parse(JSON.stringify(value)); }
+async function rejectsCode(promise, code) { await assert.rejects(promise, error => error && error.message === code); }
+function encryptTxtThirdKey(value) {
+  const cipher = crypto.createCipheriv("aes-128-cbc", Buffer.from("sWODXX04QRTkHdlZ", "utf8"), Buffer.from("3870776861704a65433468725339684f", "hex"));
+  return Buffer.concat([cipher.update(Buffer.from(value, "utf8")), cipher.final()]).toString("base64");
+}
+function arabic58CueTxt() {
+  return Array.from({ length: 58 }, (_, index) => {
+    const n = index + 1, start = String(index).padStart(2, "0"), end = String(index + 1).padStart(2, "0");
+    return `${n}\n00:00:${start},000 --> 00:00:${end},000\n${encryptTxtThirdKey(`السطر العربي ${n}`)}`;
+  }).join("\n\n");
+}
+
+test("manifest declares API v2 rc.2 and one Kisskh scraper", () => {
+  assert.equal(manifest.apiVersion, 2);
+  assert.equal(manifest.scrapers.length, 1);
+  assert.equal(manifest.scrapers[0].id, "kisskh");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.2");
+});
+
+test("manifest exposes exactly seven non-empty home catalog definitions", () => {
+  const catalogs = manifest.scrapers[0].catalogs;
+  assert.equal(catalogs.length, 7);
+  assert.equal(new Set(catalogs.map(row => row.id)).size, 7);
+  assert.ok(catalogs.every(row => row.capabilities.includes("home")));
+});
+
+test("manifest keeps movies, series, and anime search groups separate", () => {
+  assert.deepEqual(manifest.scrapers[0].searchGroups.map(row => row.id), ["series", "movies", "anime"]);
+});
+
+test("stable work identities use source type and numeric id", () => {
+  const t = loadPlugin().__test;
+  assert.equal(t.workId("movie", 9), "kisskh:movie:9");
+  assert.equal(t.workId("series", 9), "kisskh:series:9");
+  assert.equal(t.workId("anime", 9), "kisskh:anime:9");
+});
+
+test("work identity parser rejects titles and URLs", () => {
+  const t = loadPlugin().__test;
+  assert.throws(() => t.parseWorkId("Some Title"), /KISSKH_INVALID_WORK_ID/);
+  assert.throws(() => t.parseWorkId("https://kisskh.is/Drama/9"), /KISSKH_INVALID_WORK_ID/);
+});
+
+test("episode identities retain parent type and work id", () => {
+  const t = loadPlugin().__test;
+  const id = t.episodeId("series", 14187, 230429);
+  assert.equal(id, "kisskh:episode:series:14187:230429");
+  assert.deepEqual(plain(t.parseEpisodeId(id)), { parentType: "series", workId: 14187, episodeId: 230429 });
+});
+
+test("catalog fixture maps live paging and upgrades poster HTTPS", () => {
+  const mapped = loadPlugin().__test.mapListPayload(catalogFixture, "series");
+  assert.equal(mapped.items.length, 2);
+  assert.equal(mapped.items[0].nativeId, "kisskh:series:14187");
+  assert.match(mapped.items[0].poster, /^https:\/\//);
+  assert.deepEqual(plain(mapped.page), { nextCursor: "2", hasMore: true, total: 1779 });
+});
+
+test("catalog mapping preserves source episode count as a badge", () => {
+  const item = loadPlugin().__test.mapCard(catalogFixture.data[0], "series");
+  assert.equal(item.badges[0].text, "4");
+  assert.equal(item.badges[0].kind, "episode");
+});
+
+test("catalog mapping rejects malformed envelopes", () => {
+  assert.throws(() => loadPlugin().__test.mapListPayload([], "series"), /KISSKH_INVALID_LIST_RESPONSE/);
+});
+
+test("catalog mapping rejects invalid totals", () => {
+  const fixture = { ...catalogFixture, totalCount: -1 };
+  assert.throws(() => loadPlugin().__test.mapListPayload(fixture, "series"), /KISSKH_INVALID_LIST_TOTAL/);
+});
+
+test("Arabic catalog query uses the proven sub=10 filter", () => {
+  const t = loadPlugin().__test;
+  const url = t.catalogQuery(t.catalogs["latest-arabic-series"], null, null);
+  assert.match(url, /(?:\?|&)sub=10(?:&|$)/);
+  assert.match(url, /(?:\?|&)type=1(?:&|$)/);
+});
+
+test("catalog filters can be combined without local card filtering", () => {
+  const t = loadPlugin().__test;
+  const url = t.catalogQuery(t.catalogs["latest-arabic-series"], "3", { subtitle: "1", country: "5", status: "2", order: "3" });
+  assert.match(url, /page=3/);
+  assert.match(url, /sub=1&country=5&status=2&order=3/);
+});
+
+test("catalog rejects unknown and fabricated filter values", () => {
+  const t = loadPlugin().__test;
+  assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], null, { year: "2026" }), /KISSKH_INVALID_FILTER/);
+  assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], null, { subtitle: "99" }), /KISSKH_INVALID_FILTER/);
+});
+
+test("catalog validates numeric advancing cursors", () => {
+  const t = loadPlugin().__test;
+  assert.throws(() => t.catalogQuery(t.catalogs["latest-anime"], "next", {}), /KISSKH_INVALID_CURSOR/);
+});
+
+test("getCatalog sends the exact source-side filter request", async () => {
+  let requested = "";
+  const plugin = loadPlugin(async url => { requested = url; return response(catalogFixture); });
+  const result = await plugin.getCatalog({ catalogId: "chinese-drama", type: "series", filters: {}, cursor: null });
+  assert.match(requested, /type=1&sub=10&country=1&status=0&order=2/);
+  assert.equal(result.catalogId, "chinese-drama");
+  assert.equal(result.items[0].type, "series");
+});
+
+test("getCatalog rejects manifest type mismatch before fetching", async () => {
+  let calls = 0;
+  const plugin = loadPlugin(async () => { calls++; return response(catalogFixture); });
+  await rejectsCode(plugin.getCatalog({ catalogId: "arabic-movies", type: "series" }), "KISSKH_CATALOG_TYPE_MISMATCH");
+  assert.equal(calls, 0);
+});
+
+test("dynamic filter response includes all source-supported subtitle languages", async () => {
+  const result = await loadPlugin().getCatalogFilters({ catalogId: "latest-arabic-series", selectedFilters: {} });
+  const subtitle = result.filters.find(row => row.key === "subtitle");
+  assert.deepEqual(plain(subtitle.options.map(row => row.value)), ["0", "1", "2", "3", "4", "5", "10"]);
+  assert.equal(subtitle.options.find(row => row.value === "10").label, "العربية");
+});
+
+test("search encodes Unicode and separates requested group type", async () => {
+  let requested = "";
+  const plugin = loadPlugin(async url => { requested = url; return response(catalogFixture.data); });
+  const result = await plugin.search({ query: "حب صيني", groupId: "movies" });
+  assert.match(requested, /q=%D8%AD%D8%A8%20%D8%B5%D9%8A%D9%86%D9%8A/);
+  assert.match(requested, /type=2/);
+  assert.ok(result.items.every(item => item.type === "movie"));
+});
+
+test("search does not merge distinct native ids with similar titles", () => {
+  const rows = [{ id: 1, title: "Love", thumbnail: "https://img.example/a.jpg" }, { id: 2, title: "Love", thumbnail: "https://img.example/b.jpg" }];
+  assert.equal(loadPlugin().__test.mapSearchPayload(rows, "series").length, 2);
+});
+
+test("search rejects blank queries and unsupported pagination", async () => {
+  const plugin = loadPlugin();
+  await rejectsCode(plugin.search({ query: " ", groupId: "series" }), "KISSKH_SEARCH_QUERY_REQUIRED");
+  await rejectsCode(plugin.search({ query: "Love", groupId: "series", cursor: "2" }), "KISSKH_SEARCH_PAGINATION_UNSUPPORTED");
+});
+
+test("details fixture preserves source type rather than one-episode heuristics", () => {
+  const mapped = loadPlugin().__test.mapDetailsPayload(detailsFixture, { type: "series", id: 14187 });
+  assert.equal(mapped.item.type, "series");
+  assert.equal(mapped.item.year, 2026);
+  assert.equal(mapped.episodes.length, 4);
+});
+
+test("episodes are ordered ascending without an artificial season", () => {
+  const episodes = loadPlugin().__test.mapDetailsPayload(detailsFixture, { type: "series", id: 14187 }).episodes;
+  assert.deepEqual(plain(episodes.map(row => row.episode)), [1, 2, 3, 4]);
+  assert.ok(episodes.every(row => !("season" in row)));
+});
+
+test("details rejects mismatched source identity and content type", () => {
+  const t = loadPlugin().__test;
+  assert.throws(() => t.mapDetailsPayload(detailsFixture, { type: "series", id: 999 }), /KISSKH_DETAILS_ID_MISMATCH/);
+  assert.throws(() => t.mapDetailsPayload(detailsFixture, { type: "movie", id: 14187 }), /KISSKH_DETAILS_TYPE_MISMATCH/);
+});
+
+test("getDetails calls only the requested work endpoint", async () => {
+  let calls = 0, requested = "";
+  const plugin = loadPlugin(async url => { calls++; requested = url; return response(detailsFixture); });
+  const result = await plugin.getDetails({ id: "kisskh:series:14187" });
+  assert.equal(calls, 1);
+  assert.match(requested, /\/api\/DramaList\/Drama\/14187\?isq=false$/);
+  assert.equal(result.episodes[0].nativeId, "kisskh:episode:series:14187:230429");
+});
+
+test("opening stream choices is lazy and performs no network request", async () => {
+  let calls = 0;
+  const plugin = loadPlugin(async () => { calls++; throw new Error("unexpected fetch"); });
+  const id = "kisskh:episode:series:14187:230429";
+  const result = await plugin.getStreams({ id });
+  assert.equal(calls, 0);
+  assert.equal(result.streams.length, 0);
+  assert.equal(result.options.length, 1);
+  assert.equal(result.options[0].nativeId, id);
+});
+
+test("stream option token is bound to the selected episode", async () => {
+  const plugin = loadPlugin();
+  const id = "kisskh:episode:series:14187:230429";
+  const option = (await plugin.getStreams({ id })).options[0];
+  assert.deepEqual(plain(plugin.__test.parseStreamToken(option.token, id)), { v: 1, id, episodeId: 230429, workId: 14187, parentType: "series" });
+  assert.throws(() => plugin.__test.parseStreamToken(option.token, "kisskh:episode:series:14187:230430"), /KISSKH_INVALID_STREAM_TOKEN/);
+});
+
+test("resolve signs both APIs and passes only the selected source to the central extractor", async () => {
+  const seen = [];
+  const plugin = loadPlugin(async url => {
+    seen.push(url);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "https://backup.example/embed/1" });
+    return response([{ src: "https://subs.example/ar.srt", label: "Arabic" }]);
+  }, async raw => {
+    const request = JSON.parse(raw); seen.push(request);
+    return JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] });
+  });
+  const id = "kisskh:episode:series:14187:230429";
+  const option = (await plugin.getStreams({ id })).options[0];
+  const result = await plugin.resolveStreamOption({ id, token: option.token });
+  assert.equal(result.streams.length, 1);
+  assert.equal(result.streams[0].subtitles[0].language, "ar");
+  assert.match(seen[0], /\/Episode\/230429\.png\?err=false&ts=&time=&kkey=[0-9A-F]+$/);
+  assert.match(seen[1], /\/api\/Sub\/230429\?kkey=[0-9A-F]+$/);
+  assert.equal(seen[2].url, "https://video.example/embed/1");
+  assert.deepEqual(Object.keys(seen[2].headers).sort(), ["Referer", "User-Agent"]);
+  assert.equal(seen.filter(value => value && value.url).length, 1);
+});
+
+test("protected Episode 403 and network timeout remain distinguishable", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  for (const [fetchImpl, code] of [
+    [async () => response("forbidden", 403, "text/plain"), "KISSKH_VIDEO_ACCESS_DENIED"],
+    [async () => { throw new Error("timeout"); }, "KISSKH_VIDEO_NETWORK_ERROR"]
+  ]) {
+    const plugin = loadPlugin(fetchImpl, async () => JSON.stringify({ streams: [] }));
+    const option = (await plugin.getStreams({ id })).options[0];
+    await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), code);
+  }
+});
+
+test("v25 key vectors match byte-for-byte while current keys preserve episodeId", () => {
+  const t = loadPlugin().__test;
+  for (const vector of keyFixture) {
+    assert.equal(t.generateV25Kkey(vector.episodeId, vector.guid), vector.v25);
+    if (vector.current) assert.equal(t.generateKkey(vector.episodeId, vector.guid), vector.current);
+  }
+  assert.notEqual(t.generateV25Kkey(230429, keyFixture[1].guid), t.generateKkey(230429, keyFixture[1].guid));
+});
+
+test("video and subtitle URLs keep separate GUID-derived keys and empty legacy parameters", () => {
+  const t = loadPlugin().__test, video = t.generateKkey(230429, keyFixture[1].guid), sub = t.generateKkey(230429, keyFixture[2].guid);
+  assert.notEqual(video, sub);
+  assert.equal(t.episodeApiPath(230429, video), `/api/DramaList/Episode/230429.png?err=false&ts=&time=&kkey=${video}`);
+  assert.equal(t.subtitleApiPath(230429, sub), `/api/Sub/230429?kkey=${sub}`);
+});
+
+test("v25 third TXT key decrypts Arabic and preserves cue timing", () => {
+  const result = loadPlugin().__test.transformTxtBody(txtFixture.encrypted);
+  assert.equal(result.text, txtFixture.plain);
+  assert.equal(result.encrypted, true);
+  assert.deepEqual(plain(result.keyIndexes), [3, 3]);
+});
+
+test("TXT subtitles become inline SRT and never expose the encrypted URL", async () => {
+  const encrypted = arabic58CueTxt();
+  const rows = ["Arabic", "English", "Indonesia", "Malay", "Khmer"].map((label, index) => ({
+    src: `https://subs.example/${index}.txt1`, label
+  }));
+  const plugin = loadPlugin(async url => response(encrypted, url.includes("/4.txt1") ? 500 : 200, "text/plain"));
+  const mapped = await plugin.__test.materializeSubtitles(rows);
+  assert.equal(mapped.length, 4);
+  const arabic = mapped.find(row => row.language === "ar");
+  assert.ok(arabic);
+  assert.equal(arabic.format, "srt");
+  assert.equal("url" in arabic, false);
+  assert.equal((arabic.content.match(/^\d+$/gm) || []).length, 58);
+  assert.match(arabic.content, /السطر العربي 58/);
+  assert.match(arabic.content, /00:00:57,000 --> 00:00:58,000/);
+  const allValid = await loadPlugin(async () => response(encrypted, 200, "text/plain"))
+    .__test.materializeSubtitles(rows.concat(rows[0]));
+  assert.equal(allValid.length, 5);
+});
+
+test("standard TXT subtitles pass through and invalid encrypted TXT fails closed", () => {
+  const t = loadPlugin().__test, standard = t.transformTxtBody(txtFixture.plain);
+  assert.equal(standard.text, txtFixture.plain);
+  assert.equal(standard.encrypted, false);
+  assert.throws(() => t.transformTxtBody("1\n00:00:01,000 --> 00:00:02,000\nnot-base64", true), /KISSKH_TXT_DECRYPT_FAILED/);
+});
+
+test("countdown placeholders are not treated as video sources", () => {
+  const t = loadPlugin().__test;
+  assert.deepEqual(plain(t.directSourceRows({ Video: "//www.tickcounter.com/widget/countdown/1", ThirdParty: null })), []);
+  assert.equal(t.directSourceRows({ Video: null, ThirdParty: "https://embed.example/watch/1" })[0].sourceId, "third-party");
+});
+
+test("subtitle mapper normalizes Arabic and English", () => {
+  const subtitles = loadPlugin().__test.mapSubtitleRows(subtitleFixture);
+  assert.equal(subtitles.find(row => row.url.includes("e1-ar.srt")).language, "ar");
+  assert.equal(subtitles.find(row => row.url.includes("e1-en.vtt")).language, "en");
+  assert.match(subtitles.find(row => row.language === "ar").name, /^العربية/);
+});
+
+test("subtitle mapper preserves two distinct files in the same language", () => {
+  const subtitles = loadPlugin().__test.mapSubtitleRows(subtitleFixture).filter(row => row.language === "ar");
+  assert.equal(subtitles.length, 2);
+  assert.notEqual(subtitles[0].url, subtitles[1].url);
+});
+
+test("subtitle mapper recognizes SRT, WebVTT, ASS, SSA, TTML, and TXT", () => {
+  const t = loadPlugin().__test;
+  assert.deepEqual(["a.srt", "a.vtt", "a.ass", "a.ssa", "a.ttml", "a.txt", "a.txt1"].map(name => t.subtitleFormat("https://s.example/" + name)), ["srt", "vtt", "ass", "ssa", "ttml", "txt", "txt"]);
+});
+
+test("subtitle mapper preserves independent subtitle headers", () => {
+  const row = loadPlugin().__test.mapSubtitleRows(subtitleFixture).find(item => item.url.endsWith("e1-id.txt"));
+  assert.deepEqual(plain(row.headers), { Referer: "https://subs.example.invalid/" });
+});
+
+test("subtitle mapper rejects unsafe URLs and only removes true duplicates", () => {
+  const t = loadPlugin().__test;
+  const rows = subtitleFixture.concat([subtitleFixture[0], { src: "http://localhost/private.srt", label: "Arabic" }]);
+  const mapped = t.mapSubtitleRows(rows);
+  assert.equal(mapped.length, subtitleFixture.length);
+  assert.ok(mapped.every(row => row.url.startsWith("https://")));
+});
+
+test("video headers never leak into mapped subtitle objects", () => {
+  const t = loadPlugin().__test;
+  const subtitles = t.mapSubtitleRows([{ src: "https://subs.example/a.srt", label: "Arabic" }]);
+  const streams = t.mapExtractedStreams({ streams: [{ url: "https://video.example/master.m3u8", type: "hls", headers: { Authorization: "video-only" } }] }, "kisskh:episode:series:1:2", subtitles);
+  assert.equal(streams[0].headers.Authorization, "video-only");
+  assert.equal(streams[0].subtitles[0].headers, undefined);
+});
+
+test("mapped streams keep subtitles after central-extractor output mapping", () => {
+  const t = loadPlugin().__test;
+  const subtitles = t.mapSubtitleRows(subtitleFixture);
+  const streams = t.mapExtractedStreams({ streams: [{ url: "https://video.example/file.mp4", type: "mp4", quality: "720p" }] }, "kisskh:episode:series:1:2", subtitles);
+  assert.equal(streams[0].subtitles.length, subtitleFixture.length);
+  assert.equal(streams[0].quality, "720p");
+});
+
+test("invalid and unsupported media links are rejected during mapping", () => {
+  const rows = { streams: [{ url: "javascript:alert(1)", type: "mp4" }, { url: "https://video.example/file.bin", type: "binary" }] };
+  assert.deepEqual(plain(loadPlugin().__test.mapExtractedStreams(rows, "kisskh:episode:series:1:2", [])), []);
+});
+
+test("HTTP 403 is distinguished from network and malformed JSON failures", async () => {
+  await rejectsCode(loadPlugin(async () => response("forbidden", 403, "text/plain")).getCatalog({ catalogId: "latest-anime", type: "anime" }), "KISSKH_ACCESS_DENIED");
+  await rejectsCode(loadPlugin(async () => { throw new Error("timeout"); }).getCatalog({ catalogId: "latest-anime", type: "anime" }), "KISSKH_CATALOG_NETWORK_ERROR");
+  await rejectsCode(loadPlugin(async () => response("{", 200)).getCatalog({ catalogId: "latest-anime", type: "anime" }), "KISSKH_INVALID_JSON");
+});
+
+test("home tolerates one failed catalog without claiming an empty section", async () => {
+  let calls = 0;
+  const plugin = loadPlugin(async () => { calls++; return calls === 1 ? response("denied", 403, "text/plain") : response(catalogFixture); });
+  const home = await plugin.getHome();
+  assert.equal(home.sections.length, 6);
+  assert.ok(home.sections.every(section => section.items.length > 0));
+});
+
+test("no Node-only APIs are referenced by production plugin", () => {
+  assert.doesNotMatch(pluginSource, /\brequire\s*\(|\bBuffer\b|\bfs\.|\bnew URL\s*\(/);
+});

@@ -1,0 +1,28 @@
+{
+  "_meta": {
+    "source": "GET https://kisskh.is/api/DramaList/Drama/14187?isq=false",
+    "capturedAt": "2026-12-03T14:15:00+01:00",
+    "note": "Authorized live response; no playback URLs, cookies, or credentials."
+  },
+  "response": {
+    "description": "After being betrayed in her first life, Yun Chu is given a second chance.",
+    "releaseDate": "2026-12-02T14:26:26",
+    "trailer": "",
+    "country": "China",
+    "status": "Upcoming",
+    "type": "TVSeries",
+    "nextEpDateID": 0,
+    "episodes": [
+      {"id": 230432, "number": 4.0, "sub": 0},
+      {"id": 230431, "number": 3.0, "sub": 0},
+      {"id": 230430, "number": 2.0, "sub": 0},
+      {"id": 230429, "number": 1.0, "sub": 0}
+    ],
+    "episodesCount": 4,
+    "label": null,
+    "favoriteID": 0,
+    "thumbnail": "http://wsrv.nl/?url=pic4.iqiyipic.com/image/20261202/example.jpg",
+    "id": 14187,
+    "title": "Yunchu's Vengeance (2026)"
+  }
+}

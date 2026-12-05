@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.11 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.12 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.11");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.11");
+  assert.equal(manifest.version, "0.1.0-rc.12");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.12");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -842,8 +842,8 @@ test("movie playback resolves through its internal API id but returns movie iden
   assert.equal(result.streams[0].nativeId, id);
   assert.equal(result.streams[0].type, "hls");
   assert.equal(result.streams[0].subtitles[0].language, "ar");
-  assert.match(seen[2], /\/Episode\/230479\.png\?err=false&ts=&time=&kkey=[0-9A-F]+$/);
-  assert.match(seen[3], /\/api\/Sub\/230479\?kkey=[0-9A-F]+$/);
+  assert.ok(seen.some(value => typeof value === "string" && /\/Episode\/230479\.png\?err=false&ts=&time=&kkey=[0-9A-F]+$/.test(value)));
+  assert.ok(seen.some(value => typeof value === "string" && /\/api\/Sub\/230479\?kkey=[0-9A-F]+$/.test(value)));
 });
 
 test("opening available series stream choices checks parent status without requesting video", async () => {
@@ -895,10 +895,11 @@ test("resolve signs both APIs and passes only the selected source to the central
   assert.equal(result.streams[0].subtitles[0].language, "ar");
   assert.match(seen[0], /\/Drama\/14187\?isq=false$/);
   assert.match(seen[1], /\/Drama\/14187\?isq=false$/);
-  assert.match(seen[2], /\/Episode\/230429\.png\?err=false&ts=&time=&kkey=[0-9A-F]+$/);
-  assert.match(seen[3], /\/api\/Sub\/230429\?kkey=[0-9A-F]+$/);
-  assert.equal(seen[4].url, "https://video.example/embed/1");
-  assert.deepEqual(Object.keys(seen[4].headers).sort(), ["Referer", "User-Agent"]);
+  assert.ok(seen.some(value => typeof value === "string" && /\/Episode\/230429\.png\?err=false&ts=&time=&kkey=[0-9A-F]+$/.test(value)));
+  assert.ok(seen.some(value => typeof value === "string" && /\/api\/Sub\/230429\?kkey=[0-9A-F]+$/.test(value)));
+  const extractionRequest = seen.find(value => value && value.url);
+  assert.equal(extractionRequest.url, "https://video.example/embed/1");
+  assert.deepEqual(Object.keys(extractionRequest.headers).sort(), ["Referer", "User-Agent"]);
   assert.equal(seen.filter(value => value && value.url).length, 1);
 });
 
@@ -906,12 +907,77 @@ test("protected Episode 403 and network timeout remain distinguishable", async (
   const id = "kisskh:episode:series:14187:230429";
   for (const [fetchImpl, code] of [
     [async url => url.includes("/Drama/") ? response(ongoingDetailsFixture) : response("forbidden", 403, "text/plain"), "KISSKH_VIDEO_ACCESS_DENIED"],
-    [async url => url.includes("/Drama/") ? response(ongoingDetailsFixture) : Promise.reject(new Error("timeout")), "KISSKH_VIDEO_NETWORK_ERROR"]
+    [async url => url.includes("/Drama/") ? response(ongoingDetailsFixture) : Promise.reject(new Error("connection reset")), "KISSKH_VIDEO_NETWORK_ERROR"],
+    [async url => url.includes("/Drama/") ? response(ongoingDetailsFixture) : Promise.reject(Object.assign(new Error("network deadline"), { name: "TimeoutError" })), "KISSKH_VIDEO_TIMEOUT"]
   ]) {
     const plugin = loadPlugin(fetchImpl, async () => JSON.stringify({ streams: [] }));
     const option = (await plugin.getStreams({ id })).options[0];
     await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), code);
   }
+});
+
+test("subtitle API failures never prevent a verified video from resolving", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  for (const status of [403, 404, 429, 500]) {
+    const plugin = loadPlugin(async url => {
+      if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+      if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+      return response("upstream error", status, "text/plain");
+    }, async raw => JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] }));
+    const option = (await plugin.getStreams({ id })).options[0];
+    const result = await plugin.resolveStreamOption({ id, token: option.token });
+    assert.equal(result.streams.length, 1, `subtitle HTTP ${status} must not discard video`);
+    assert.deepEqual(plain(result.streams[0].subtitles), []);
+  }
+});
+
+test("video and subtitle APIs run concurrently and successful Arabic subtitles are retained", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  let subtitleSettled = false, extractorStartedBeforeSubtitleSettled = false;
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    subtitleSettled = true;
+    return response([{ src: "https://subs.example/ar.srt", label: "Arabic" }]);
+  }, async raw => {
+    extractorStartedBeforeSubtitleSettled = !subtitleSettled;
+    return JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] });
+  });
+  const option = (await plugin.getStreams({ id })).options[0];
+  const result = await plugin.resolveStreamOption({ id, token: option.token });
+  assert.equal(extractorStartedBeforeSubtitleSettled, true);
+  assert.equal(result.streams[0].subtitles[0].language, "ar");
+});
+
+test("subtitle network timeout and invalid TXT are nonfatal to video playback", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  for (const subtitleResult of [
+    () => Promise.reject(Object.assign(new Error("network timeout"), { name: "TimeoutError" })),
+    () => response([{ src: "https://subs.example/ar.txt1", label: "Arabic" }]),
+  ]) {
+    const plugin = loadPlugin(async url => {
+      if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+      if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+      if (url.includes("/api/Sub/")) return subtitleResult();
+      return response("not encrypted subtitle data", 200, "text/plain");
+    }, async () => JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] }));
+    const option = (await plugin.getStreams({ id })).options[0];
+    const result = await plugin.resolveStreamOption({ id, token: option.token });
+    assert.equal(result.streams.length, 1);
+    assert.deepEqual(plain(result.streams[0].subtitles), []);
+  }
+});
+
+test("subtitle cancellation is propagated rather than converted to missing subtitles", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+    throw Object.assign(new Error("Timed out waiting for 60000 ms"), { name: "TimeoutCancellationException" });
+  }, async () => JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] }));
+  const option = (await plugin.getStreams({ id })).options[0];
+  await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), "Timed out waiting for 60000 ms");
 });
 
 test("v25 key vectors match byte-for-byte while current keys preserve episodeId", () => {

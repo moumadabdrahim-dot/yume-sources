@@ -8,7 +8,7 @@ is the legacy OscarTV manifest and is not a central index of all plugins.
 ## Kisskh
 
 - ID: `kisskh`
-- Version: `0.1.0-rc.11` (release candidate)
+- Version: `0.1.0-rc.12` (release candidate)
 - Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
 - Runtime: `plugins/kisskh/kisskh.js`
 - Local tests: `node --test tests/kisskh.test.cjs`
@@ -45,6 +45,12 @@ Discover filter controls. Discover's optional country and status filters omit
 their explicit `0` rows because the host supplies an automatic All/reset
 choice; reset still removes the selection and the plugin sends `country=0` or
 `status=0`. Sort is required in Discover and starts at `order=2` (آخر تحديث).
+
+rc.12 resolves the video endpoint and subtitle endpoint concurrently, starts
+central source verification as soon as the video endpoint succeeds, and treats
+subtitle-only HTTP/network/decryption failures as nonfatal. The combined API v2
+response still waits for the subtitle attempt so available Arabic subtitle data
+is retained. Playback API failures now preserve stage/status-specific codes.
 
 ## OscarTV
 

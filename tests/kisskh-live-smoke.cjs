@@ -60,8 +60,8 @@ async function main() {
   });
   const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "..", "plugins", "kisskh", "manifest.json"), "utf8"));
   const catalogs = manifest.scrapers[0].catalogs;
-  assert.equal(manifest.version, "0.1.0-rc.9");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.9");
+  assert.equal(manifest.version, "0.1.0-rc.12");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.12");
   const animeCatalog = catalogs.find(catalog => catalog.id === "latest-anime");
   assert.equal(animeCatalog.type, "anime");
   assert.equal(animeCatalog.discoverType, undefined);

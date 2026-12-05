@@ -4,7 +4,7 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.11";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.12";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
@@ -64,6 +64,10 @@
   };
 
   function fail(code) { throw new Error(code); }
+  function isCancellationError(error) {
+    var name = text(error && error.name), message = text(error && error.message);
+    return name === "AbortError" || /CancellationException$/.test(name) || /cancel(?:led|lation)/i.test(message);
+  }
   function cryptoApi() { if (!root || !root.CryptoJS) fail("KISSKH_CRYPTO_UNAVAILABLE"); return root.CryptoJS; }
   function text(value) { return value == null ? "" : String(value).replace(/\s+/g, " ").trim(); }
   function bounded(value, max) { var v = text(value); return v && v.length <= max ? v : ""; }
@@ -141,12 +145,16 @@
   async function requestProtectedJson(path, stage, referer) {
     var response;
     try { response = await fetch(siteUrl(path), { timeoutMs: TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*", "Referer": referer || BASE + "/" } }); }
-    catch (_) { fail("KISSKH_" + stage + "_NETWORK_ERROR"); }
+    catch (error) {
+      if (isCancellationError(error)) throw error;
+      fail("KISSKH_" + stage + "_" + (error && error.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"));
+    }
     var body = await response.text();
     if (!response.ok) {
       if (Number(response.status) === 403) fail("KISSKH_" + stage + "_ACCESS_DENIED");
-      if (Number(response.status) === 404) fail("KISSKH_NOT_FOUND");
-      fail("KISSKH_HTTP_" + Number(response.status || 0));
+      if (Number(response.status) === 404) fail("KISSKH_" + stage + "_NOT_FOUND");
+      if (Number(response.status) === 429) fail("KISSKH_" + stage + "_RATE_LIMITED");
+      fail("KISSKH_" + stage + "_HTTP_" + Number(response.status || 0));
     }
     if (!body || body.length > MAX_BODY) fail(body ? "KISSKH_RESPONSE_TOO_LARGE" : "KISSKH_EMPTY_RESPONSE");
     var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_" + stage + "_INVALID_JSON"); }
@@ -573,7 +581,10 @@
         var bytes = encodeURIComponent(transformed.text).replace(/%[A-F\d]{2}|./g, "x").length;
         if (bytes > 512 * 1024) return null;
         return { subtitle: { language: subtitle.language, name: subtitle.name, content: transformed.text, format: "srt" }, bytes: bytes };
-      } catch (_) { return null; }
+      } catch (error) {
+        if (isCancellationError(error)) throw error;
+        return null;
+      }
     }));
     converted.forEach(function (row) {
       if (!row || totalBytes + row.bytes > 2 * 1024 * 1024) return;
@@ -588,22 +599,45 @@
     var details = validateWorkDetails(await requestJson("/api/DramaList/Drama/" + requested.id + "?isq=false", "DETAILS"), requested);
     if (token.v === 2 && !moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
     var referer = BASE + "/", videoKey = generateKkey(episode, VIDEO_GUID), subtitleKey = generateKkey(episode, SUBTITLE_GUID);
-    var episodePayload = await requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer);
-    var subtitlePayload;
-    try { subtitlePayload = await requestProtectedJson(subtitleApiPath(episode, subtitleKey), "SUBTITLE", referer); }
-    catch (error) { if (error && /KISSKH_SUBTITLE_(?:NETWORK_ERROR|ACCESS_DENIED|INVALID_JSON)/.test(error.message)) subtitlePayload = []; else throw error; }
-    var subtitles = await materializeSubtitles(subtitlePayload);
-    var sources = directSourceRows(episodePayload); if (!sources.length) fail("KISSKH_NO_VIDEO_SOURCE");
+    // These independent endpoints run concurrently. Sequential waits could consume two 15s
+    // network budgets before the extractor's 20s budget, exceeding the host's 60s action limit.
     if (typeof root.__yume_extract_v1 !== "function") fail("KISSKH_EXTRACTOR_UNAVAILABLE");
-    var streams = [];
+    var subtitleTask = requestProtectedJson(subtitleApiPath(episode, subtitleKey), "SUBTITLE", referer)
+      .catch(function (error) {
+        if (isCancellationError(error)) throw error;
+        if (root.console && typeof root.console.warn === "function") {
+          root.console.warn("KISSKH playback subtitle API unavailable episodeId=" + episode + " reason=" + bounded(error && error.message, 80));
+        }
+        return [];
+      });
+    var videoTask = requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer)
+      .then(function (value) { return { ok: true, value: value }; }, function (error) { return { ok: false, error: error }; });
+    var videoOutcome = await videoTask;
+    if (!videoOutcome.ok) {
+      await subtitleTask;
+      throw videoOutcome.error;
+    }
+    var episodePayload = videoOutcome.value;
+    var sources = directSourceRows(episodePayload);
+    if (!sources.length) { await subtitleTask; fail("KISSKH_NO_VIDEO_SOURCE"); }
+    var extractedRows = [];
     for (var i = 0; i < sources.length; i++) {
       var raw;
       try { raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: PLUGIN_ID, url: sources[i].url, referrer: referer, headers: { "User-Agent": USER_AGENT, "Referer": referer }, sourceId: sources[i].sourceId, sourceName: sources[i].sourceName, timeoutMs: 20000, perAttemptTimeoutMs: 7000 })); }
-      catch (_) { continue; }
+      catch (error) {
+        if (isCancellationError(error)) throw error;
+        continue;
+      }
       var extracted; try { extracted = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (_) { continue; }
-      streams = streams.concat(mapExtractedStreams(extracted, id, subtitles));
-      if (streams.length) break;
+      extractedRows = extractedRows.concat(mapExtractedStreams(extracted, id, []));
+      if (extractedRows.length) break;
     }
+    // Extraction can run while the independent subtitle API is still pending. The API v2
+    // response is atomic, so wait for subtitles before returning, but don't make them gate
+    // the source-verification budget or discard verified video for a subtitle-only failure.
+    var subtitlePayload = await subtitleTask;
+    var subtitles = await materializeSubtitles(subtitlePayload);
+    var streams = extractedRows.map(function (row) { row.subtitles = subtitles; return row; });
     if (!streams.length) fail("KISSKH_NO_PLAYABLE_STREAM");
     return { streams: streams };
   }

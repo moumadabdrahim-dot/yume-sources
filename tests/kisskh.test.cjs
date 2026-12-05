@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.10 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.11 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.10");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.10");
+  assert.equal(manifest.version, "0.1.0-rc.11");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.11");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -110,34 +110,66 @@ test("manifest exposes exactly seven non-empty home catalog definitions", () => 
   assert.ok(catalogs.every(row => row.capabilities.includes("home")));
 });
 
-test("rc.9 exposes six explicitly typed Discover routes and keeps anime out", () => {
+test("rc.11 exposes one Discover route per supported type and keeps specialized Home catalogs", () => {
   const catalogs = manifest.scrapers[0].catalogs;
-  const expectedTypes = {
-    "latest-arabic-series": "series",
-    "arabic-movies": "movie",
-    "korean-drama": "series",
-    "chinese-drama": "series",
-    "popular-series": "series",
-    "ongoing-series": "series"
-  };
-  const discoverCatalogs = catalogs.filter(catalog => catalog.capabilities.includes("browse"));
-  assert.equal(discoverCatalogs.length, 6);
-  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "movie").length, 1);
-  assert.equal(discoverCatalogs.filter(catalog => catalog.discoverType === "series").length, 5);
-  assert.equal(discoverCatalogs.filter(catalog => catalog.type === "anime").length, 0);
-  for (const [catalogId, discoverType] of Object.entries(expectedTypes)) {
+  const discoverCatalogs = catalogs.filter(catalog => catalog.discoverType != null);
+  assert.deepEqual(discoverCatalogs.map(row => [row.id, row.discoverType]), [
+    ["latest-arabic-series", "series"], ["arabic-movies", "movie"]
+  ]);
+  assert.equal(discoverCatalogs.filter(row => row.discoverType === "movie").length, 1);
+  assert.equal(discoverCatalogs.filter(row => row.discoverType === "series").length, 1);
+  assert.equal(catalogs.filter(row => row.capabilities.includes("home")).length, 7);
+  for (const catalogId of ["korean-drama", "chinese-drama", "popular-series", "ongoing-series"]) {
     const catalog = catalogs.find(row => row.id === catalogId);
     assert.ok(catalog, `missing stable catalog ${catalogId}`);
-    assert.equal(catalog.type, discoverType, `${catalogId} source type changed`);
-    assert.equal(catalog.discoverType, discoverType, `${catalogId} Discover type is incorrect`);
-    assert.deepEqual(catalog.capabilities, ["home", "browse", "pagination"]);
+    assert.equal(catalog.type, "series");
+    assert.equal(catalog.discoverType, undefined, `${catalogId} must remain Home-only`);
+    assert.deepEqual(catalog.capabilities, ["home", "browse", "pagination"], "browse/pagination are retained for Home View All");
   }
+  assert.ok(discoverCatalogs.every(row => row.capabilities.includes("home") && row.capabilities.includes("browse")));
   const anime = catalogs.find(row => row.id === "latest-anime");
   assert.equal(anime.type, "anime");
   assert.equal(anime.discoverType, undefined);
   assert.ok(!anime.capabilities.includes("browse"));
   assert.ok(anime.capabilities.includes("home"));
   assert.ok(manifest.scrapers[0].searchGroups.some(group => group.id === "anime" && group.types.includes("anime")));
+});
+
+test("each Discover type declares the three unique Arabic filters exactly once", () => {
+  const catalogs = manifest.scrapers[0].catalogs;
+  for (const type of ["series", "movie"]) {
+    const source = catalogs.find(catalog => catalog.discoverType === type);
+    assert.ok(source, `missing ${type} route`);
+    assert.deepEqual(source.filters.map(filter => filter.key), ["country", "status", "order"]);
+    assert.equal(new Set(source.filters.map(filter => filter.key)).size, 3);
+    for (const filter of source.filters) {
+      assert.ok(filter.label && /[\u0600-\u06FF]/.test(filter.label));
+      assert.ok(filter.options.every(option => /[\u0600-\u06FF]/.test(option.label)));
+    }
+    assert.deepEqual(source.filters.find(filter => filter.key === "country").options.map(option => option.value), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert.deepEqual(source.filters.find(filter => filter.key === "status").options.map(option => option.value), ["1", "2"]);
+    assert.deepEqual(source.filters.find(filter => filter.key === "order").options.map(option => option.value), ["2", "1", "3"]);
+    assert.equal(source.filters.find(filter => filter.key === "order").required, true);
+  }
+});
+
+test("automatic All reset maps both Discover routes to Kisskh defaults without another filter option", () => {
+  const t = loadPlugin().__test;
+  const defaults = [
+    ["latest-arabic-series", "series", "1"],
+    ["arabic-movies", "movie", "2"]
+  ];
+  for (const [catalogId, type, sourceType] of defaults) {
+    const config = t.catalogs[catalogId];
+    const resetQuery = new URL(t.catalogQuery(config, null, {}), "https://kisskh.is");
+    assert.equal(resetQuery.searchParams.get("type"), sourceType);
+    assert.equal(resetQuery.searchParams.get("country"), "0");
+    assert.equal(resetQuery.searchParams.get("status"), "0");
+    assert.equal(resetQuery.searchParams.get("order"), "2");
+    assert.equal(resetQuery.searchParams.get("sub"), "10");
+    assert.equal(resetQuery.searchParams.get("page"), "1");
+    assert.equal(config.type, type);
+  }
 });
 
 test("manifest publishes Arabic static Discover filters matching the plugin filter definitions", async () => {
@@ -152,18 +184,21 @@ test("manifest publishes Arabic static Discover filters matching the plugin filt
     "ongoing-series": ["country", "order"],
     "latest-anime": ["country", "status", "order"]
   };
-  const expectedOptions = {
-    country: ["0", "1", "2", "3", "4", "5", "6", "7", "8"],
-    status: ["0", "1", "2"],
-    order: ["1", "2", "3"]
-  };
+  const discoverBaseIds = new Set(["latest-arabic-series", "arabic-movies"]);
   for (const catalog of catalogs) {
     const expected = expectedKeys[catalog.id];
     assert.deepEqual(catalog.filters.map(filter => filter.key), expected, `${catalog.id} exposed the wrong filters`);
     assert.ok(catalog.filters.every(filter => filter.dynamic === false && filter.options.length > 0), `${catalog.id} must be usable without an async filter action`);
     assert.ok(catalog.filters.every(filter => filter.label && /[\u0600-\u06FF]/.test(filter.label)), `${catalog.id} filter label must be Arabic`);
     for (const filter of catalog.filters) {
-      assert.deepEqual(filter.options.map(option => option.value), expectedOptions[filter.key]);
+      const expectAllChoiceInOptions = !discoverBaseIds.has(catalog.id);
+      const values = filter.options.map(option => option.value);
+      if (filter.key === "country") assert.deepEqual(values, expectAllChoiceInOptions ? ["0", "1", "2", "3", "4", "5", "6", "7", "8"] : ["1", "2", "3", "4", "5", "6", "7", "8"]);
+      if (filter.key === "status") assert.deepEqual(values, expectAllChoiceInOptions ? ["0", "1", "2"] : ["1", "2"]);
+      if (filter.key === "order") {
+        assert.deepEqual(values, discoverBaseIds.has(catalog.id) ? ["2", "1", "3"] : ["1", "2", "3"]);
+        assert.equal(Boolean(filter.required), discoverBaseIds.has(catalog.id), "Discover order uses required default order=2 to avoid a meaningless All option");
+      }
       assert.ok(filter.options.every(option => /[\u0600-\u06FF]/.test(option.label)), `${catalog.id}/${filter.key} options must be Arabic`);
       assert.ok(!filter.options.some(option => option.value === "3" && filter.key === "status"), "Upcoming must not be offered");
     }
@@ -198,7 +233,7 @@ test("anime remains a distinct home/search catalog and is not advertised as seri
   assert.equal(anime.type, "anime");
   assert.deepEqual(anime.capabilities, ["home", "pagination"]);
   assert.equal(manifest.scrapers[0].searchGroups.find(row => row.id === "anime").types[0], "anime");
-  assert.ok(manifest.scrapers[0].catalogs.filter(row => row.type === "series").every(row => row.discoverType === "series"));
+  assert.equal(manifest.scrapers[0].catalogs.find(row => row.id === "latest-arabic-series").discoverType, "series");
 });
 
 test("stable work identities use source type and numeric id", () => {
@@ -645,11 +680,24 @@ test("Arabic subtitle filter is fixed and hidden from every catalog UI", async (
   }
 });
 
-test("explore status choices omit Upcoming but retain all, ongoing, and completed", async () => {
+test("Discover All is represented once while source defaults remain valid API values", async () => {
   const result = await loadPlugin().getCatalogFilters({ catalogId: "latest-arabic-series", selectedFilters: { status: "3" } });
   const status = result.filters.find(row => row.key === "status");
-  assert.deepEqual(plain(status.options.map(row => row.value)), ["0", "1", "2"]);
-  assert.equal(status.options[0].label, "جميع الأعمال المتاحة");
+  const country = result.filters.find(row => row.key === "country");
+  const order = result.filters.find(row => row.key === "order");
+  assert.deepEqual(plain(status.options.map(row => row.value)), ["1", "2"]);
+  assert.deepEqual(plain(country.options.map(row => row.value)), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+  assert.deepEqual(plain(order.options.map(row => row.value)), ["2", "1", "3"]);
+  assert.equal(order.required, true);
+  assert.equal(status.required, false);
+  assert.equal(country.required, false);
+  const defaultQuery = new URL("https://kisskh.is" + loadPlugin().__test.catalogQuery(loadPlugin().__test.catalogs["latest-arabic-series"], null, {}));
+  assert.equal(defaultQuery.searchParams.get("type"), "1");
+  assert.equal(defaultQuery.searchParams.get("country"), "0");
+  assert.equal(defaultQuery.searchParams.get("status"), "0");
+  assert.equal(defaultQuery.searchParams.get("order"), "2");
+  assert.equal(defaultQuery.searchParams.get("sub"), "10");
+  assert.equal(loadPlugin().__test.catalogQuery(loadPlugin().__test.catalogs["latest-arabic-series"], null, { country: "0", status: "0" }).includes("country=0"), true);
 });
 
 test("search encodes Unicode, separates types, and remains unfiltered by subtitle", async () => {

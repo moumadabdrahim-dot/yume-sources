@@ -4,7 +4,7 @@
   var PLUGIN_ID = "kisskh";
   var BASE = "https://kisskh.is";
   var API = BASE + "/api";
-  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.10";
+  var USER_AGENT = "YumeTV-Kisskh/0.1.0-rc.11";
   var TIMEOUT_MS = 15000;
   var MAX_BODY = 1000000;
   var MAX_ITEMS = 100;
@@ -358,10 +358,13 @@
     if (!sections.length) fail("KISSKH_HOME_UNAVAILABLE");
     return { sections: sections };
   }
-  function filterDefinition(key) {
+  function filterDefinition(key, discoverBaseCatalog) {
     var labels = { country: "الدولة", status: "حالة العرض", order: "الترتيب" };
     var priority = { country: 20, status: 30, order: 40 };
-    return { key: key, kind: "select", label: labels[key], required: false, dynamic: false, dependsOn: [], options: FILTERS[key].slice(), discoverPresentation: { priority: priority[key] } };
+    var options = FILTERS[key].slice();
+    if (discoverBaseCatalog && (key === "country" || key === "status")) options = options.filter(function (option) { return option.value !== "0"; });
+    if (discoverBaseCatalog && key === "order") options.sort(function (a, b) { return Number(a.value === "2" ? 0 : a.value === "1" ? 1 : 2) - Number(b.value === "2" ? 0 : b.value === "1" ? 1 : 2); });
+    return { key: key, kind: "select", label: labels[key], required: discoverBaseCatalog && key === "order", dynamic: false, dependsOn: [], options: options, discoverPresentation: { priority: priority[key] } };
   }
   async function getCatalogFilters(args) {
     args = args || {}; var id = text(args.catalogId), config = CATALOGS[id]; if (!config) fail("KISSKH_UNKNOWN_CATALOG");
@@ -372,7 +375,8 @@
       if (keys.indexOf(key) < 0) { if (FILTERS[key]) return; fail("KISSKH_INVALID_FILTER"); }
       if (!optionAllowed(key, selected[key])) fail("KISSKH_INVALID_FILTER");
     });
-    return { catalogId: id, filters: keys.map(filterDefinition) };
+    var discoverBaseCatalog = id === "latest-arabic-series" || id === "arabic-movies";
+    return { catalogId: id, filters: keys.map(function (key) { return filterDefinition(key, discoverBaseCatalog); }) };
   }
   function mapSearchPayload(payload, type, excludedIds) {
     if (!Array.isArray(payload)) fail("KISSKH_INVALID_SEARCH_RESPONSE");

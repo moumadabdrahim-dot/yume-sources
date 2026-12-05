@@ -8,7 +8,7 @@ is the legacy OscarTV manifest and is not a central index of all plugins.
 ## Kisskh
 
 - ID: `kisskh`
-- Version: `0.1.0-rc.10` (release candidate)
+- Version: `0.1.0-rc.11` (release candidate)
 - Manifest: `https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json`
 - Runtime: `plugins/kisskh/kisskh.js`
 - Local tests: `node --test tests/kisskh.test.cjs`
@@ -36,6 +36,15 @@ the details response omits that label, so the ID is also explicitly blocked.
 This is a conservative partial safeguard, not a guarantee that Kisskh exposes
 reliable age metadata for every adult work; unknown or unlabeled items cannot be
 reliably classified from the observed API schema.
+
+rc.11 exposes one explicit Discover route per type (the base Arabic-subtitled
+series and movie catalogs). The four specialized series catalogs retain their
+Home, browse, and pagination capabilities but have no `discoverType`, so the
+host keeps their Home sections and View All targets without adding duplicate
+Discover filter controls. Discover's optional country and status filters omit
+their explicit `0` rows because the host supplies an automatic All/reset
+choice; reset still removes the selection and the plugin sends `country=0` or
+`status=0`. Sort is required in Discover and starts at `order=2` (آخر تحديث).
 
 ## OscarTV
 

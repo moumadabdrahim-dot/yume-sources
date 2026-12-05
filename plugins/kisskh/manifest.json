@@ -1,6 +1,6 @@
 {
   "name": "Kisskh",
-  "version": "0.1.0-rc.10",
+  "version": "0.1.0-rc.11",
   "description": "كتالوجات Kisskh للأفلام والمسلسلات مع استبعاد المحتوى المعرّف للبالغين.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "kisskh",
       "name": "Kisskh",
       "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
-      "version": "0.1.0-rc.10",
+      "version": "0.1.0-rc.11",
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
@@ -19,18 +19,337 @@
       "apiVersion": 2,
       "capabilities": ["home", "search", "details", "streams"],
       "catalogs": [
-        {"id":"latest-arabic-series","type":"series","title":"أحدث المسلسلات المترجمة بالعربية","discoverType":"series","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":10,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"arabic-movies","type":"movie","title":"الأفلام المترجمة بالعربية","discoverType":"movie","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":20,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"korean-drama","type":"series","title":"الدراما الكورية","discoverType":"series","capabilities":["home","browse","pagination"],"filters":[{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":30,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"chinese-drama","type":"series","title":"الدراما الصينية","discoverType":"series","capabilities":["home","browse","pagination"],"filters":[{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":40,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"popular-series","type":"series","title":"المسلسلات الأكثر شعبية","discoverType":"series","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":50,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"ongoing-series","type":"series","title":"المسلسلات المستمرة","discoverType":"series","capabilities":["home","browse","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":60,"homeFallback":true,"presentation":{"posterShape":"landscape"}},
-        {"id":"latest-anime","type":"anime","title":"أحدث الأنمي","capabilities":["home","pagination"],"filters":[{"key":"country","kind":"select","label":"الدولة","dynamic":false,"options":[{"value":"0","label":"جميع الدول"},{"value":"1","label":"الصين"},{"value":"2","label":"كوريا الجنوبية"},{"value":"3","label":"اليابان"},{"value":"4","label":"هونغ كونغ"},{"value":"5","label":"تايلاند"},{"value":"6","label":"الولايات المتحدة"},{"value":"7","label":"تايوان"},{"value":"8","label":"الفلبين"}]},{"key":"status","kind":"select","label":"حالة العرض","dynamic":false,"options":[{"value":"0","label":"جميع الأعمال المتاحة"},{"value":"1","label":"مستمر"},{"value":"2","label":"مكتمل"}]},{"key":"order","kind":"select","label":"الترتيب","dynamic":false,"options":[{"value":"1","label":"الأكثر شعبية"},{"value":"2","label":"آخر تحديث"},{"value":"3","label":"تاريخ الإصدار"}]}],"homeOrder":70,"homeFallback":true,"presentation":{"posterShape":"landscape"}}
+        {
+          "id": "latest-arabic-series",
+          "type": "series",
+          "title": "أحدث المسلسلات المترجمة بالعربية",
+          "discoverType": "series",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "country",
+              "kind": "select",
+              "label": "الدولة",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الصين" },
+                { "value": "2", "label": "كوريا الجنوبية" },
+                { "value": "3", "label": "اليابان" },
+                { "value": "4", "label": "هونغ كونغ" },
+                { "value": "5", "label": "تايلاند" },
+                { "value": "6", "label": "الولايات المتحدة" },
+                { "value": "7", "label": "تايوان" },
+                { "value": "8", "label": "الفلبين" }
+              ]
+            },
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "required": true,
+              "options": [
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 10,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "arabic-movies",
+          "type": "movie",
+          "title": "الأفلام المترجمة بالعربية",
+          "discoverType": "movie",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "country",
+              "kind": "select",
+              "label": "الدولة",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الصين" },
+                { "value": "2", "label": "كوريا الجنوبية" },
+                { "value": "3", "label": "اليابان" },
+                { "value": "4", "label": "هونغ كونغ" },
+                { "value": "5", "label": "تايلاند" },
+                { "value": "6", "label": "الولايات المتحدة" },
+                { "value": "7", "label": "تايوان" },
+                { "value": "8", "label": "الفلبين" }
+              ]
+            },
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "required": true,
+              "options": [
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 20,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "korean-drama",
+          "type": "series",
+          "title": "الدراما الكورية",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الأعمال المتاحة" },
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 30,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "chinese-drama",
+          "type": "series",
+          "title": "الدراما الصينية",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الأعمال المتاحة" },
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 40,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "popular-series",
+          "type": "series",
+          "title": "المسلسلات الأكثر شعبية",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "country",
+              "kind": "select",
+              "label": "الدولة",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الدول" },
+                { "value": "1", "label": "الصين" },
+                { "value": "2", "label": "كوريا الجنوبية" },
+                { "value": "3", "label": "اليابان" },
+                { "value": "4", "label": "هونغ كونغ" },
+                { "value": "5", "label": "تايلاند" },
+                { "value": "6", "label": "الولايات المتحدة" },
+                { "value": "7", "label": "تايوان" },
+                { "value": "8", "label": "الفلبين" }
+              ]
+            },
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الأعمال المتاحة" },
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 50,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "ongoing-series",
+          "type": "series",
+          "title": "المسلسلات المستمرة",
+          "capabilities": ["home", "browse", "pagination"],
+          "filters": [
+            {
+              "key": "country",
+              "kind": "select",
+              "label": "الدولة",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الدول" },
+                { "value": "1", "label": "الصين" },
+                { "value": "2", "label": "كوريا الجنوبية" },
+                { "value": "3", "label": "اليابان" },
+                { "value": "4", "label": "هونغ كونغ" },
+                { "value": "5", "label": "تايلاند" },
+                { "value": "6", "label": "الولايات المتحدة" },
+                { "value": "7", "label": "تايوان" },
+                { "value": "8", "label": "الفلبين" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 60,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "latest-anime",
+          "type": "anime",
+          "title": "أحدث الأنمي",
+          "capabilities": ["home", "pagination"],
+          "filters": [
+            {
+              "key": "country",
+              "kind": "select",
+              "label": "الدولة",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الدول" },
+                { "value": "1", "label": "الصين" },
+                { "value": "2", "label": "كوريا الجنوبية" },
+                { "value": "3", "label": "اليابان" },
+                { "value": "4", "label": "هونغ كونغ" },
+                { "value": "5", "label": "تايلاند" },
+                { "value": "6", "label": "الولايات المتحدة" },
+                { "value": "7", "label": "تايوان" },
+                { "value": "8", "label": "الفلبين" }
+              ]
+            },
+            {
+              "key": "status",
+              "kind": "select",
+              "label": "حالة العرض",
+              "dynamic": false,
+              "options": [
+                { "value": "0", "label": "جميع الأعمال المتاحة" },
+                { "value": "1", "label": "مستمر" },
+                { "value": "2", "label": "مكتمل" }
+              ]
+            },
+            {
+              "key": "order",
+              "kind": "select",
+              "label": "الترتيب",
+              "dynamic": false,
+              "options": [
+                { "value": "1", "label": "الأكثر شعبية" },
+                { "value": "2", "label": "آخر تحديث" },
+                { "value": "3", "label": "تاريخ الإصدار" }
+              ]
+            }
+          ],
+          "homeOrder": 70,
+          "homeFallback": true,
+          "presentation": { "posterShape": "landscape" }
+        }
       ],
       "searchGroups": [
-        {"id":"series","title":"مسلسلات Kisskh","types":["series"],"pagination":false,"displayType":"series","presentation":{"posterShape":"landscape"}},
-        {"id":"movies","title":"أفلام Kisskh","types":["movie"],"pagination":false,"displayType":"movie","presentation":{"posterShape":"landscape"}},
-        {"id":"anime","title":"أنمي Kisskh","types":["anime"],"pagination":false,"displayType":"series","presentation":{"posterShape":"landscape"}}
+        {
+          "id": "series",
+          "title": "مسلسلات Kisskh",
+          "types": ["series"],
+          "pagination": false,
+          "displayType": "series",
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "movies",
+          "title": "أفلام Kisskh",
+          "types": ["movie"],
+          "pagination": false,
+          "displayType": "movie",
+          "presentation": { "posterShape": "landscape" }
+        },
+        {
+          "id": "anime",
+          "title": "أنمي Kisskh",
+          "types": ["anime"],
+          "pagination": false,
+          "displayType": "series",
+          "presentation": { "posterShape": "landscape" }
+        }
       ]
     }
   ]

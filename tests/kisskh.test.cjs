@@ -68,9 +68,9 @@ function withEmptyUpcoming(fetchImpl) {
   };
 }
 
-function loadPlugin(fetchImpl = async () => response({}), extractor) {
+function loadPlugin(fetchImpl = async () => response({}), extractor, consoleImpl = { log() {}, info() {}, warn() {}, error() {}, debug() {} }) {
   const context = {
-    module: { exports: {} }, console, JSON, Promise, Date, Math, Number, String, Object, Array, RegExp,
+    module: { exports: {} }, console: consoleImpl, JSON, Promise, Date, Math, Number, String, Object, Array, RegExp,
     encodeURIComponent, decodeURIComponent, isFinite, setTimeout, clearTimeout,
     fetch: fetchImpl, CryptoJS,
     __YUME_KISSKH_TESTING__: true
@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.12 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.13 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.12");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.12");
+  assert.equal(manifest.version, "0.1.0-rc.13");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.13");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -978,6 +978,138 @@ test("subtitle cancellation is propagated rather than converted to missing subti
   }, async () => JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", quality: "Auto", headers: {} }] }));
   const option = (await plugin.getStreams({ id })).options[0];
   await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), "Timed out waiting for 60000 ms");
+});
+
+test("rc.13 diagnostics correlate stages, preserve parallel requests, and redact signed URLs", async () => {
+  const id = "kisskh:episode:series:14187:230429", lines = [];
+  const diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+  let subtitleSettled = false, extractorSawPendingSubtitle = false;
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/master.m3u8?kkey=VIDEO_SECRET", ThirdParty: "" });
+    await new Promise(resolve => setTimeout(resolve, 20)); subtitleSettled = true;
+    return response([{ src: "https://subs.example/ar.srt?sig=SUBTITLE_SECRET", label: "Arabic" }]);
+  }, async () => {
+    extractorSawPendingSubtitle = !subtitleSettled;
+    return JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8?signature=STREAM_SECRET", type: "HLS", headers: {} }] });
+  }, diagnosticConsole);
+  const option = (await plugin.getStreams({ id })).options[0];
+  const result = await plugin.resolveStreamOption({ id, token: option.token });
+  const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+  assert.equal(result.streams.length, 1);
+  assert.equal(extractorSawPendingSubtitle, true, "diagnostic logging must not serialize video and subtitle requests");
+  assert.ok(events.some(row => row.stage === "DETAILS_OK" && row.httpStatus === 200));
+  assert.ok(events.some(row => row.stage === "VIDEO_OK" && row.httpStatus === 200));
+  assert.ok(events.some(row => row.stage === "SUBTITLE_OK" && row.httpStatus === 200));
+  assert.ok(events.some(row => row.stage === "EXTRACT_OK" && row.streamCount === 1));
+  assert.ok(events.some(row => row.stage === "STREAMS_READY" && row.streamCount === 1));
+  assert.equal(new Set(events.map(row => row.attemptId)).size, 1);
+  assert.ok(events.every(row => row.workId === 14187 && row.episodeId === 230429));
+  assert.ok(events.every(row => Number.isFinite(row.elapsedMs) && row.elapsedMs >= 0));
+  const logs = lines.join("\n");
+  for (const secret of ["VIDEO_SECRET", "SUBTITLE_SECRET", "STREAM_SECRET", "kkey=", "signature="]) assert.ok(!logs.includes(secret));
+  assert.ok(logs.includes("video.example"));
+});
+
+test("rc.13 diagnostics retain each extractor failure and later success without URL details", async () => {
+  const id = "kisskh:episode:series:14187:230429", lines = [], calls = [];
+  const diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1?sig=SECRET_ONE", ThirdParty: "https://backup.example/embed/2?sig=SECRET_TWO" });
+    return response([]);
+  }, async raw => {
+    const request = JSON.parse(raw); calls.push(request);
+    if (calls.length === 1) throw new Error("failed https://video.example/embed/1?sig=SECRET_ONE");
+    return JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", headers: {} }] });
+  }, diagnosticConsole);
+  const option = (await plugin.getStreams({ id })).options[0];
+  const result = await plugin.resolveStreamOption({ id, token: option.token });
+  const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+  const extractEvents = events.filter(row => row.stage === "EXTRACT_START" || row.stage === "EXTRACT_FAILED" || row.stage === "EXTRACT_OK");
+  assert.equal(result.streams.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(extractEvents.filter(row => row.stage === "EXTRACT_START").length, 2);
+  assert.equal(extractEvents.filter(row => row.stage === "EXTRACT_FAILED").length, 1);
+  assert.equal(extractEvents.filter(row => row.stage === "EXTRACT_OK" && row.streamCount === 1).length, 1);
+  assert.equal(new Set(events.map(row => row.attemptId)).size, 1);
+  const logs = lines.join("\n");
+  assert.ok(!logs.includes("SECRET_ONE") && !logs.includes("SECRET_TWO") && !logs.includes("/embed/"));
+  assert.ok(logs.includes("video.example") && logs.includes("backup.example"));
+});
+
+test("rc.13 diagnostics report an extractor zero-stream code and final no-playable code", async () => {
+  const id = "kisskh:episode:series:14187:230429", lines = [];
+  const diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+    return response([]);
+  }, async () => JSON.stringify({ streams: [], errorCode: "MEDIA_SIGNATURE_INVALID" }), diagnosticConsole);
+  const option = (await plugin.getStreams({ id })).options[0];
+  await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), "KISSKH_NO_PLAYABLE_STREAM");
+  const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+  assert.ok(events.some(row => row.stage === "EXTRACT_OK" && row.streamCount === 0 && row.errorCode === "MEDIA_SIGNATURE_INVALID"));
+  assert.ok(events.some(row => row.stage === "RESOLVE_FAILED" && row.errorCode === "KISSKH_NO_PLAYABLE_STREAM"));
+});
+
+test("rc.13 diagnostics identify extractor cancellation without converting it to a network failure", async () => {
+  const id = "kisskh:episode:series:14187:230429", lines = [];
+  const diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: "https://video.example/embed/1", ThirdParty: "" });
+    return response([]);
+  }, async () => { throw Object.assign(new Error("operation cancelled"), { name: "CancellationException" }); }, diagnosticConsole);
+  const option = (await plugin.getStreams({ id })).options[0];
+  await assert.rejects(plugin.resolveStreamOption({ id, token: option.token }), /operation cancelled/);
+  const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+  assert.ok(events.some(row => row.stage === "EXTRACT_FAILED" && row.errorCode === "CANCELLED"));
+  assert.ok(events.some(row => row.stage === "RESOLVE_CANCELLED"));
+  assert.ok(!events.some(row => row.errorCode === "KISSKH_VIDEO_NETWORK_ERROR" || row.errorCode === "KISSKH_DETAILS_NETWORK_ERROR"));
+});
+
+test("rc.13 Details diagnostics distinguish HTTP errors, timeouts, invalid JSON, and cancellation", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  const cases = [
+    [400, "KISSKH_HTTP_400", 400], [403, "KISSKH_ACCESS_DENIED", 403], [404, "KISSKH_NOT_FOUND", 404],
+    [429, "KISSKH_HTTP_429", 429], [500, "KISSKH_HTTP_500", 500],
+    [{ kind: "timeout" }, "KISSKH_DETAILS_TIMEOUT", null],
+    [{ kind: "invalid_json" }, "KISSKH_INVALID_JSON", 200]
+  ];
+  for (const [failure, code, expectedStatus] of cases) {
+    const lines = [], diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+    let detailCalls = 0;
+    const plugin = loadPlugin(async url => {
+      if (url.includes("/Drama/")) {
+        detailCalls++;
+        if (detailCalls === 1) return response(ongoingDetailsFixture);
+        if (failure && failure.kind === "timeout") throw Object.assign(new Error("deadline"), { name: "TimeoutError" });
+        if (failure && failure.kind === "invalid_json") return response("not-json", 200, "application/json");
+        return response("failed", failure, "text/plain");
+      }
+      return response([]);
+    }, async () => JSON.stringify({ streams: [] }), diagnosticConsole);
+    const option = (await plugin.getStreams({ id })).options[0];
+    await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), code);
+    const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+    const failed = events.find(row => row.stage === "DETAILS_FAILED");
+    assert.ok(failed, `expected DETAILS_FAILED for ${code}`);
+    assert.equal(failed.errorCode, code);
+    assert.equal(failed.httpStatus, expectedStatus);
+  }
+  const lines = [], diagnosticConsole = { info: value => lines.push(String(value)), warn() {}, error() {}, log() {} };
+  let detailCalls = 0;
+  const cancelled = Object.assign(new Error("cancelled"), { name: "AbortError" });
+  const plugin = loadPlugin(async url => {
+    if (url.includes("/Drama/")) { detailCalls++; if (detailCalls > 1) throw cancelled; return response(ongoingDetailsFixture); }
+    return response([]);
+  }, async () => JSON.stringify({ streams: [] }), diagnosticConsole);
+  const option = (await plugin.getStreams({ id })).options[0];
+  await assert.rejects(plugin.resolveStreamOption({ id, token: option.token }), error => error.name === "AbortError");
+  const events = lines.filter(line => line.startsWith("KISSKH_DIAG ")).map(line => JSON.parse(line.slice("KISSKH_DIAG ".length)));
+  assert.ok(events.some(row => row.stage === "RESOLVE_CANCELLED"));
+  assert.ok(events.some(row => row.stage === "DETAILS_FAILED" && row.exceptionType === "AbortError"));
 });
 
 test("v25 key vectors match byte-for-byte while current keys preserve episodeId", () => {

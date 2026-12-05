@@ -12,6 +12,7 @@
   var MAX_UPCOMING_PAGES = 100;
   var UPCOMING_CACHE_TTL_MS = 60000;
   var UPCOMING_CACHE = Object.create(null);
+  var DIAGNOSTIC_ATTEMPT_SEQUENCE = 0;
   var KNOWN_ADULT_WORK_IDS = { "14165": true };
   var VIDEO_GUID = "62f176f3bb1b5b8e70e39932ad34a0c7";
   var SUBTITLE_GUID = "VgV52sWhwvBSf8BsM3BRY9weWiiCbtGp";
@@ -64,6 +65,30 @@
   };
 
   function fail(code) { throw new Error(code); }
+  function diagnosticAttemptId() { DIAGNOSTIC_ATTEMPT_SEQUENCE = (DIAGNOSTIC_ATTEMPT_SEQUENCE + 1) % 1000000; return Date.now().toString(36) + "-" + Math.floor(Math.random() * 0x100000000).toString(36) + "-" + DIAGNOSTIC_ATTEMPT_SEQUENCE.toString(36); }
+  function diagnosticErrorCode(error) {
+    var value = text(error && error.message);
+    return /^[A-Z][A-Z0-9_]{1,71}$/.test(value) ? value : "UNCLASSIFIED_ERROR";
+  }
+  function diagnosticExceptionType(error) {
+    var value = text(error && (error.diagnosticExceptionType || error.name));
+    if (/^(?:AbortError|CancellationException|TimeoutCancellationException|TimeoutError|NetworkError|TypeError|SyntaxError|Error)$/.test(value)) return value;
+    return "OtherError";
+  }
+  function logPlaybackDiagnostic(event, context, fields) {
+    if (!context || !context.attemptId || !root || !root.console || typeof root.console.info !== "function") return;
+    var row = { prefix: "KISSKH_DIAG", attemptId: context && context.attemptId || "", workId: context && context.workId || null, episodeId: context && context.episodeId || null, stage: event };
+    Object.keys(fields || {}).forEach(function (key) {
+      var value = fields[key];
+      if (value == null || typeof value === "boolean" || typeof value === "number") row[key] = value;
+      else if (typeof value === "string" && value.length <= 80 && /^[A-Za-z0-9_.:-]+$/.test(value)) row[key] = value;
+    });
+    try { root.console.info("KISSKH_DIAG " + JSON.stringify(row)); } catch (_) { /* Diagnostics must not affect playback. */ }
+  }
+  function diagnosticSource(url) {
+    var host = hostFromUrl(url), path = text(url).split(/[?#]/)[0].toLowerCase();
+    return { host: /^[a-z0-9.-]{1,253}$/.test(host) ? host : "unknown", sourceKind: /\.m3u8$/.test(path) ? "direct_hls_candidate" : /\.(?:mp4|mpd)$/.test(path) ? "direct_media_candidate" : "embed_page" };
+  }
   function isCancellationError(error) {
     var name = text(error && error.name), message = text(error && error.message);
     return name === "AbortError" || /CancellationException$/.test(name) || /cancel(?:led|lation)/i.test(message);
@@ -142,23 +167,34 @@
     return "/api/DramaList/Episode/" + episode + ".png?err=false&ts=&time=&kkey=" + encodeURIComponent(key);
   }
   function subtitleApiPath(episode, key) { return "/api/Sub/" + episode + "?kkey=" + encodeURIComponent(key); }
-  async function requestProtectedJson(path, stage, referer) {
-    var response;
-    try { response = await fetch(siteUrl(path), { timeoutMs: TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*", "Referer": referer || BASE + "/" } }); }
-    catch (error) {
-      if (isCancellationError(error)) throw error;
-      fail("KISSKH_" + stage + "_" + (error && error.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"));
+  async function requestProtectedJson(path, stage, referer, diagnosticContext) {
+    var startedAt = Date.now(), response, status = null, context = diagnosticContext || {}, eventStage = stage;
+    logPlaybackDiagnostic(eventStage + "_START", context, { elapsedMs: Date.now() - (context.startedAt || startedAt) });
+    try {
+      try { response = await fetch(siteUrl(path), { timeoutMs: TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*", "Referer": referer || BASE + "/" } }); }
+      catch (error) {
+        if (isCancellationError(error)) throw error;
+        var networkError = new Error("KISSKH_" + stage + "_" + (error && error.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"));
+        networkError.diagnosticExceptionType = diagnosticExceptionType(error);
+        throw networkError;
+      }
+      status = Number(response.status || 0);
+      var body = await response.text();
+      if (!response.ok) {
+        if (status === 403) fail("KISSKH_" + stage + "_ACCESS_DENIED");
+        if (status === 404) fail("KISSKH_" + stage + "_NOT_FOUND");
+        if (status === 429) fail("KISSKH_" + stage + "_RATE_LIMITED");
+        fail("KISSKH_" + stage + "_HTTP_" + status);
+      }
+      if (!body || body.length > MAX_BODY) fail(body ? "KISSKH_RESPONSE_TOO_LARGE" : "KISSKH_EMPTY_RESPONSE");
+      var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_" + stage + "_INVALID_JSON"); }
+      logPlaybackDiagnostic(eventStage + "_OK", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), requestDurationMs: Date.now() - startedAt, httpStatus: status, rowCount: Array.isArray(value) ? value.length : 1 });
+      return value;
+    } catch (error) {
+      logPlaybackDiagnostic(eventStage + "_FAILED", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), requestDurationMs: Date.now() - startedAt, httpStatus: status, exceptionType: diagnosticExceptionType(error), errorCode: diagnosticErrorCode(error) });
+      if (isCancellationError(error)) logPlaybackDiagnostic("RESOLVE_CANCELLED", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), phase: eventStage, exceptionType: diagnosticExceptionType(error) });
+      throw error;
     }
-    var body = await response.text();
-    if (!response.ok) {
-      if (Number(response.status) === 403) fail("KISSKH_" + stage + "_ACCESS_DENIED");
-      if (Number(response.status) === 404) fail("KISSKH_" + stage + "_NOT_FOUND");
-      if (Number(response.status) === 429) fail("KISSKH_" + stage + "_RATE_LIMITED");
-      fail("KISSKH_" + stage + "_HTTP_" + Number(response.status || 0));
-    }
-    if (!body || body.length > MAX_BODY) fail(body ? "KISSKH_RESPONSE_TOO_LARGE" : "KISSKH_EMPTY_RESPONSE");
-    var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_" + stage + "_INVALID_JSON"); }
-    return value;
   }
   function sourceTypeFromPayload(value) {
     var v = text(value).toLowerCase();
@@ -209,22 +245,35 @@
   function episodeId(parentType, work, episode) { return "kisskh:episode:" + kindFor(parentType) + ":" + work + ":" + episode; }
   function parseEpisodeId(value) { var m = /^kisskh:episode:(movie|series|anime):([1-9][0-9]{0,11}):([1-9][0-9]{0,11})$/.exec(text(value)); if (!m) fail("KISSKH_EPISODE_ID_REQUIRED"); return { parentType: m[1], workId: Number(m[2]), episodeId: Number(m[3]) }; }
 
-  async function requestJson(path, stage) {
-    var response;
+  async function requestJson(path, stage, diagnosticContext) {
+    var startedAt = Date.now(), response, status = null, context = diagnosticContext || {};
+    logPlaybackDiagnostic(stage + "_START", context, { elapsedMs: Date.now() - (context.startedAt || startedAt) });
     try {
-      response = await fetch(siteUrl(path), { timeoutMs: TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, "Accept": "application/json", "Referer": BASE + "/" } });
-    } catch (_) { fail("KISSKH_" + stage + "_NETWORK_ERROR"); }
-    var body = await response.text();
-    if (!response.ok) {
-      if (Number(response.status) === 403) fail("KISSKH_ACCESS_DENIED");
-      if (Number(response.status) === 404) fail("KISSKH_NOT_FOUND");
-      fail("KISSKH_HTTP_" + Number(response.status || 0));
+      try { response = await fetch(siteUrl(path), { timeoutMs: TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, "Accept": "application/json", "Referer": BASE + "/" } }); }
+      catch (error) {
+        if (isCancellationError(error)) throw error;
+        var networkError = new Error("KISSKH_" + stage + "_" + (error && error.name === "TimeoutError" ? "TIMEOUT" : "NETWORK_ERROR"));
+        networkError.diagnosticExceptionType = diagnosticExceptionType(error);
+        throw networkError;
+      }
+      status = Number(response.status || 0);
+      var body = await response.text();
+      if (!response.ok) {
+        if (status === 403) fail("KISSKH_ACCESS_DENIED");
+        if (status === 404) fail("KISSKH_NOT_FOUND");
+        fail("KISSKH_HTTP_" + status);
+      }
+      if (!body || body.length > MAX_BODY) fail(body ? "KISSKH_RESPONSE_TOO_LARGE" : "KISSKH_EMPTY_RESPONSE");
+      var contentType = response.headers && typeof response.headers.get === "function" ? text(response.headers.get("content-type")).toLowerCase() : "";
+      if (contentType && contentType.indexOf("json") < 0) fail("KISSKH_EXPECTED_JSON");
+      var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_INVALID_JSON"); }
+      logPlaybackDiagnostic(stage + "_OK", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), requestDurationMs: Date.now() - startedAt, httpStatus: status, rowCount: Array.isArray(value) ? value.length : 1 });
+      return value;
+    } catch (error) {
+      logPlaybackDiagnostic(stage + "_FAILED", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), requestDurationMs: Date.now() - startedAt, httpStatus: status, exceptionType: diagnosticExceptionType(error), errorCode: diagnosticErrorCode(error) });
+      if (isCancellationError(error)) logPlaybackDiagnostic("RESOLVE_CANCELLED", context, { elapsedMs: Date.now() - (context.startedAt || startedAt), phase: stage, exceptionType: diagnosticExceptionType(error) });
+      throw error;
     }
-    if (!body || body.length > MAX_BODY) fail(body ? "KISSKH_RESPONSE_TOO_LARGE" : "KISSKH_EMPTY_RESPONSE");
-    var contentType = response.headers && typeof response.headers.get === "function" ? text(response.headers.get("content-type")).toLowerCase() : "";
-    if (contentType && contentType.indexOf("json") < 0) fail("KISSKH_EXPECTED_JSON");
-    var value; try { value = JSON.parse(body); } catch (_) { fail("KISSKH_INVALID_JSON"); }
-    return value;
   }
 
   function mapCard(row, forcedType, excludedIds) {
@@ -596,50 +645,77 @@
   async function resolveStreamOption(args) {
     var id = text(args && args.id), token = parseStreamToken(args && args.token, id), episode = token.v === 2 ? token.videoId : token.episodeId;
     var requested = token.v === 2 ? parseWorkId(id) : (function () { var parsed = parseEpisodeId(id); return { type: parsed.parentType, id: parsed.workId }; })();
-    var details = validateWorkDetails(await requestJson("/api/DramaList/Drama/" + requested.id + "?isq=false", "DETAILS"), requested);
-    if (token.v === 2 && !moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
-    var referer = BASE + "/", videoKey = generateKkey(episode, VIDEO_GUID), subtitleKey = generateKkey(episode, SUBTITLE_GUID);
-    // These independent endpoints run concurrently. Sequential waits could consume two 15s
-    // network budgets before the extractor's 20s budget, exceeding the host's 60s action limit.
-    if (typeof root.__yume_extract_v1 !== "function") fail("KISSKH_EXTRACTOR_UNAVAILABLE");
-    var subtitleTask = requestProtectedJson(subtitleApiPath(episode, subtitleKey), "SUBTITLE", referer)
-      .catch(function (error) {
-        if (isCancellationError(error)) throw error;
-        if (root.console && typeof root.console.warn === "function") {
-          root.console.warn("KISSKH playback subtitle API unavailable episodeId=" + episode + " reason=" + bounded(error && error.message, 80));
-        }
-        return [];
-      });
-    var videoTask = requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer)
-      .then(function (value) { return { ok: true, value: value }; }, function (error) { return { ok: false, error: error }; });
-    var videoOutcome = await videoTask;
-    if (!videoOutcome.ok) {
-      await subtitleTask;
-      throw videoOutcome.error;
-    }
-    var episodePayload = videoOutcome.value;
-    var sources = directSourceRows(episodePayload);
-    if (!sources.length) { await subtitleTask; fail("KISSKH_NO_VIDEO_SOURCE"); }
-    var extractedRows = [];
-    for (var i = 0; i < sources.length; i++) {
-      var raw;
-      try { raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: PLUGIN_ID, url: sources[i].url, referrer: referer, headers: { "User-Agent": USER_AGENT, "Referer": referer }, sourceId: sources[i].sourceId, sourceName: sources[i].sourceName, timeoutMs: 20000, perAttemptTimeoutMs: 7000 })); }
-      catch (error) {
-        if (isCancellationError(error)) throw error;
-        continue;
+    var attemptStartedAt = Date.now(), context = { attemptId: diagnosticAttemptId(), workId: requested.id, episodeId: episode, startedAt: attemptStartedAt };
+    logPlaybackDiagnostic("RESOLVE_START", context, { elapsedMs: 0 });
+    try {
+      var details = validateWorkDetails(await requestJson("/api/DramaList/Drama/" + requested.id + "?isq=false", "DETAILS", context), requested);
+      if (token.v === 2 && !moviePlaybackRecords(details.episodes).some(function (record) { return record.videoId === token.videoId; })) fail("KISSKH_INVALID_STREAM_TOKEN");
+      var referer = BASE + "/", videoKey = generateKkey(episode, VIDEO_GUID), subtitleKey = generateKkey(episode, SUBTITLE_GUID);
+      // These independent endpoints run concurrently. Diagnostics are observational only;
+      // they do not serialize these requests or change their timeout budgets.
+      if (typeof root.__yume_extract_v1 !== "function") fail("KISSKH_EXTRACTOR_UNAVAILABLE");
+      var subtitleTask = requestProtectedJson(subtitleApiPath(episode, subtitleKey), "SUBTITLE", referer, context)
+        .catch(function (error) {
+          if (isCancellationError(error)) throw error;
+          if (root.console && typeof root.console.warn === "function") {
+            root.console.warn("KISSKH playback subtitle API unavailable episodeId=" + episode + " reason=" + diagnosticErrorCode(error));
+          }
+          return [];
+        });
+      var videoTask = requestProtectedJson(episodeApiPath(episode, videoKey), "VIDEO", referer, context)
+        .then(function (value) { return { ok: true, value: value }; }, function (error) { return { ok: false, error: error }; });
+      var videoOutcome = await videoTask;
+      if (!videoOutcome.ok) {
+        await subtitleTask;
+        throw videoOutcome.error;
       }
-      var extracted; try { extracted = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (_) { continue; }
-      extractedRows = extractedRows.concat(mapExtractedStreams(extracted, id, []));
-      if (extractedRows.length) break;
+      var episodePayload = videoOutcome.value;
+      var sources = directSourceRows(episodePayload);
+      logPlaybackDiagnostic("VIDEO_SOURCES", context, { elapsedMs: Date.now() - attemptStartedAt, sourceCount: sources.length });
+      if (!sources.length) { await subtitleTask; fail("KISSKH_NO_VIDEO_SOURCE"); }
+      var extractedRows = [], extractionAttempts = [];
+      for (var i = 0; i < sources.length; i++) {
+        var sourceInfo = diagnosticSource(sources[i].url), extractStartedAt = Date.now();
+        logPlaybackDiagnostic("EXTRACT_START", context, { elapsedMs: extractStartedAt - attemptStartedAt, sourceIndex: i + 1, sourceKind: sourceInfo.sourceKind, sourceHost: sourceInfo.host, extractorCalled: true });
+        var raw;
+        try { raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: PLUGIN_ID, url: sources[i].url, referrer: referer, headers: { "User-Agent": USER_AGENT, "Referer": referer }, sourceId: sources[i].sourceId, sourceName: sources[i].sourceName, timeoutMs: 20000, perAttemptTimeoutMs: 7000 })); }
+        catch (error) {
+          if (isCancellationError(error)) {
+            logPlaybackDiagnostic("EXTRACT_FAILED", context, { elapsedMs: Date.now() - attemptStartedAt, requestDurationMs: Date.now() - extractStartedAt, sourceIndex: i + 1, sourceKind: sourceInfo.sourceKind, sourceHost: sourceInfo.host, extractorCalled: true, exceptionType: diagnosticExceptionType(error), errorCode: "CANCELLED" });
+            throw error;
+          }
+          var thrownCode = diagnosticErrorCode(error);
+          extractionAttempts.push(thrownCode);
+          logPlaybackDiagnostic("EXTRACT_FAILED", context, { elapsedMs: Date.now() - attemptStartedAt, requestDurationMs: Date.now() - extractStartedAt, sourceIndex: i + 1, sourceKind: sourceInfo.sourceKind, sourceHost: sourceInfo.host, extractorCalled: true, exceptionType: diagnosticExceptionType(error), errorCode: thrownCode });
+          continue;
+        }
+        var extracted;
+        try { extracted = typeof raw === "string" ? JSON.parse(raw) : raw; }
+        catch (error) {
+          extractionAttempts.push("INVALID_EXTRACTOR_JSON");
+          logPlaybackDiagnostic("EXTRACT_FAILED", context, { elapsedMs: Date.now() - attemptStartedAt, requestDurationMs: Date.now() - extractStartedAt, sourceIndex: i + 1, sourceKind: sourceInfo.sourceKind, sourceHost: sourceInfo.host, extractorCalled: true, exceptionType: diagnosticExceptionType(error), errorCode: "INVALID_EXTRACTOR_JSON" });
+          continue;
+        }
+        var extractedStreams = mapExtractedStreams(extracted, id, []), extractorCode = diagnosticErrorCode({ message: extracted && extracted.errorCode });
+        if (!extractedStreams.length) extractionAttempts.push(extractorCode === "UNCLASSIFIED_ERROR" ? "ZERO_STREAMS" : extractorCode);
+        logPlaybackDiagnostic("EXTRACT_OK", context, { elapsedMs: Date.now() - attemptStartedAt, requestDurationMs: Date.now() - extractStartedAt, sourceIndex: i + 1, sourceKind: sourceInfo.sourceKind, sourceHost: sourceInfo.host, extractorCalled: true, streamCount: extractedStreams.length, errorCode: extractedStreams.length ? null : (extractorCode === "UNCLASSIFIED_ERROR" ? "ZERO_STREAMS" : extractorCode) });
+        extractedRows = extractedRows.concat(extractedStreams);
+        if (extractedRows.length) break;
+      }
+      // Extraction can run while the independent subtitle API is still pending. The API v2
+      // response is atomic, so wait for subtitles before returning, but don't make them gate
+      // the source-verification budget or discard verified video for a subtitle-only failure.
+      var subtitlePayload = await subtitleTask;
+      var subtitles = await materializeSubtitles(subtitlePayload);
+      var streams = extractedRows.map(function (row) { row.subtitles = subtitles; return row; });
+      if (!streams.length) fail("KISSKH_NO_PLAYABLE_STREAM");
+      logPlaybackDiagnostic("STREAMS_READY", context, { elapsedMs: Date.now() - attemptStartedAt, streamCount: streams.length, subtitleCount: subtitles.length });
+      return { streams: streams };
+    } catch (error) {
+      if (isCancellationError(error)) logPlaybackDiagnostic("RESOLVE_CANCELLED", context, { elapsedMs: Date.now() - attemptStartedAt, exceptionType: diagnosticExceptionType(error) });
+      else logPlaybackDiagnostic("RESOLVE_FAILED", context, { elapsedMs: Date.now() - attemptStartedAt, exceptionType: diagnosticExceptionType(error), errorCode: diagnosticErrorCode(error), extractionAttemptCount: extractionAttempts ? extractionAttempts.length : 0 });
+      throw error;
     }
-    // Extraction can run while the independent subtitle API is still pending. The API v2
-    // response is atomic, so wait for subtitles before returning, but don't make them gate
-    // the source-verification budget or discard verified video for a subtitle-only failure.
-    var subtitlePayload = await subtitleTask;
-    var subtitles = await materializeSubtitles(subtitlePayload);
-    var streams = extractedRows.map(function (row) { row.subtitles = subtitles; return row; });
-    if (!streams.length) fail("KISSKH_NO_PLAYABLE_STREAM");
-    return { streams: streams };
   }
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search, getDetails: getDetails, getStreams: getStreams, resolveStreamOption: resolveStreamOption };

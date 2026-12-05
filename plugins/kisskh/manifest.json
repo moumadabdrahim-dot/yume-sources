@@ -1,6 +1,6 @@
 {
   "name": "Kisskh",
-  "version": "0.1.0-rc.12",
+  "version": "0.1.0-rc.13",
   "description": "كتالوجات Kisskh للأفلام والمسلسلات مع استبعاد المحتوى المعرّف للبالغين.",
   "apiVersion": 2,
   "scrapers": [
@@ -9,7 +9,7 @@
       "pluginId": "kisskh",
       "name": "Kisskh",
       "description": "أفلام ومسلسلات ودراما آسيوية وأنمي من Kisskh.",
-      "version": "0.1.0-rc.12",
+      "version": "0.1.0-rc.13",
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,

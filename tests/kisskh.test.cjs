@@ -95,12 +95,12 @@ function arabic58CueTxt() {
   }).join("\n\n");
 }
 
-test("manifest declares API v2 rc.13 and one Kisskh scraper", () => {
+test("manifest declares API v2 rc.14 and one Kisskh scraper", () => {
   assert.equal(manifest.apiVersion, 2);
   assert.equal(manifest.scrapers.length, 1);
   assert.equal(manifest.scrapers[0].id, "kisskh");
-  assert.equal(manifest.version, "0.1.0-rc.13");
-  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.13");
+  assert.equal(manifest.version, "0.1.0-rc.14");
+  assert.equal(manifest.scrapers[0].version, "0.1.0-rc.14");
 });
 
 test("manifest exposes exactly seven non-empty home catalog definitions", () => {
@@ -1166,6 +1166,86 @@ test("countdown placeholders are not treated as video sources", () => {
   const t = loadPlugin().__test;
   assert.deepEqual(plain(t.directSourceRows({ Video: "//www.tickcounter.com/widget/countdown/1", ThirdParty: null })), []);
   assert.equal(t.directSourceRows({ Video: null, ThirdParty: "https://embed.example/watch/1" })[0].sourceId, "third-party");
+});
+
+test("unreleased episode returns its original trusted TickCounter URL without extracting it", async () => {
+  const calls = [], extractorCalls = [];
+  const id = "kisskh:episode:series:14187:230429";
+  const countdownUrl = "https://www.tickcounter.com/widget/countdown/5847336?theme=dark#timer";
+  const plugin = loadPlugin(async url => {
+    calls.push(url);
+    if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+    if (url.includes("/Episode/")) return response({ Video: countdownUrl, ThirdParty: "" });
+    return response([]);
+  }, async raw => { extractorCalls.push(JSON.parse(raw)); return JSON.stringify({ streams: [] }); });
+  const option = (await plugin.getStreams({ id })).options[0];
+  const result = await plugin.resolveStreamOption({ id, token: option.token });
+  assert.deepEqual(plain(result.streams), [{
+    pluginId: "kisskh", nativeId: id, url: countdownUrl, type: "kisskh-countdown",
+    title: "مؤقت Kisskh", name: "Kisskh countdown", provider: "Kisskh"
+  }]);
+  assert.equal(extractorCalls.length, 0);
+  assert.ok(calls.some(url => url.includes("/Episode/")));
+  assert.ok(calls.some(url => url.includes("/api/Sub/")));
+});
+
+test("published video wins over a TickCounter alternative and keeps Arabic subtitles", async () => {
+  const extractorCalls = [];
+  const id = "kisskh:episode:series:14187:230429";
+  const countdownUrl = "https://tickcounter.com/widget/countdown/5847336";
+  for (const episodeResponse of [
+    { Video: "https://video.example/embed/1", ThirdParty: countdownUrl },
+    { Video: countdownUrl, ThirdParty: "https://video.example/embed/1" }
+  ]) {
+    const plugin = loadPlugin(async url => {
+      if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+      if (url.includes("/Episode/")) return response(episodeResponse);
+      return response([{ src: "https://subs.example/ar.srt", label: "Arabic" }]);
+    }, async raw => {
+      const request = JSON.parse(raw); extractorCalls.push(request);
+      return JSON.stringify({ streams: [{ url: "https://cdn.example/master.m3u8", type: "HLS", headers: {} }] });
+    });
+    const option = (await plugin.getStreams({ id })).options[0];
+    const result = await plugin.resolveStreamOption({ id, token: option.token });
+    assert.equal(result.streams.length, 1);
+    assert.equal(result.streams[0].type, "hls");
+    assert.equal(result.streams[0].url, "https://cdn.example/master.m3u8");
+    assert.equal(result.streams[0].subtitles[0].language, "ar");
+  }
+  assert.equal(extractorCalls.length, 2);
+  assert.ok(extractorCalls.every(request => request.url === "https://video.example/embed/1"));
+});
+
+test("only HTTPS TickCounter countdown widgets are returned as special streams", async () => {
+  const id = "kisskh:episode:series:14187:230429";
+  const t = loadPlugin().__test;
+  assert.equal(t.tickCounterCountdownUrl("https://www.tickcounter.com/widget/countdown/5847336"), "https://www.tickcounter.com/widget/countdown/5847336");
+  for (const url of [
+    "http://www.tickcounter.com/widget/countdown/5847336",
+    "https://tickcounter.com.evil/widget/countdown/5847336",
+    "https://www.tickcounter.com/widget/other/5847336",
+    "https://sub.tickcounter.com/widget/countdown/5847336"
+  ]) {
+    assert.equal(t.tickCounterCountdownUrl(url), "");
+  }
+  assert.equal(t.isTickCounterUrl("https://tickcounter.com/widget/not-a-countdown"), true);
+  assert.equal(t.isTickCounterUrl("https://tickcounter.com.evil/widget/countdown/1"), true);
+
+  for (const invalidUrl of [
+    "http://www.tickcounter.com/widget/countdown/5847336",
+    "https://tickcounter.com.evil/widget/countdown/5847336",
+    "https://www.tickcounter.com/widget/other/5847336"
+  ]) {
+    let extractorCalls = 0;
+    const plugin = loadPlugin(async url => {
+      if (url.includes("/Drama/")) return response(ongoingDetailsFixture);
+      if (url.includes("/Episode/")) return response({ Video: invalidUrl, ThirdParty: "" });
+      return response([]);
+    }, async () => { extractorCalls++; return JSON.stringify({ streams: [] }); });
+    const option = (await plugin.getStreams({ id })).options[0];
+    await rejectsCode(plugin.resolveStreamOption({ id, token: option.token }), "KISSKH_NO_VIDEO_SOURCE");
+    assert.equal(extractorCalls, 0, `untrusted countdown reached extractor: ${invalidUrl}`);
+  }
 });
 
 test("subtitle mapper normalizes Arabic and English", () => {

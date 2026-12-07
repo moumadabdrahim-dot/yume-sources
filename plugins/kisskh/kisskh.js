@@ -570,21 +570,11 @@
       return { pluginId: PLUGIN_ID, nativeId: nativeId, url: url, type: type, title: "سيرفر Kisskh " + (index + 1), name: "سيرفر " + (index + 1), provider: "Kisskh", quality: bounded(row.quality, 80) || undefined, headers: row.headers && typeof row.headers === "object" && !Array.isArray(row.headers) ? row.headers : {}, subtitles: subtitles || [] };
     }).filter(Boolean);
   }
-  function tickCounterCountdownUrl(value) {
-    var original = text(value);
-    if (!/^https:\/\//i.test(original)) return "";
-    var url = safeHttpsUrl(original);
-    return url && /^https:\/\/(?:www\.)?tickcounter\.com\/widget\/countdown\/[1-9][0-9]{0,11}\/?(?:\?[^\s#]*)?(?:#[^\s]*)?$/i.test(url) ? url : "";
-  }
-  function isTickCounterUrl(value) {
-    var url = safeHttpsUrl(value);
-    return !!url && /(?:^|\.)tickcounter\.com(?:\.|$)/i.test(hostFromUrl(url));
-  }
   function directSourceRows(payload) {
     if (!payload || typeof payload !== "object") fail("KISSKH_INVALID_EPISODE_RESPONSE");
     var rows = [], direct = safeHttpsUrl(payload.Video || payload.video), third = safeHttpsUrl(payload.ThirdParty || payload.thirdParty);
-    if (direct && !isTickCounterUrl(direct)) rows.push({ url: direct, sourceId: "video", sourceName: "Kisskh video" });
-    if (third && third !== direct && !isTickCounterUrl(third)) rows.push({ url: third, sourceId: "third-party", sourceName: "Kisskh third party" });
+    if (direct && !/tickcounter\.com\/widget\/countdown/i.test(direct)) rows.push({ url: direct, sourceId: "video", sourceName: "Kisskh video" });
+    if (third && third !== direct) rows.push({ url: third, sourceId: "third-party", sourceName: "Kisskh third party" });
     return rows;
   }
   function decryptSubtitleLine(value) {
@@ -682,16 +672,7 @@
       var episodePayload = videoOutcome.value;
       var sources = directSourceRows(episodePayload);
       logPlaybackDiagnostic("VIDEO_SOURCES", context, { elapsedMs: Date.now() - attemptStartedAt, sourceCount: sources.length });
-      if (!sources.length) {
-        var countdownUrl = tickCounterCountdownUrl(episodePayload.Video || episodePayload.video) ||
-          tickCounterCountdownUrl(episodePayload.ThirdParty || episodePayload.thirdParty);
-        if (countdownUrl) {
-          logPlaybackDiagnostic("COUNTDOWN_READY", context, { elapsedMs: Date.now() - attemptStartedAt, sourceHost: "tickcounter.com" });
-          return { streams: [{ pluginId: PLUGIN_ID, nativeId: id, url: countdownUrl, type: "kisskh-countdown", title: "مؤقت Kisskh", name: "Kisskh countdown", provider: "Kisskh" }] };
-        }
-        await subtitleTask;
-        fail("KISSKH_NO_VIDEO_SOURCE");
-      }
+      if (!sources.length) { await subtitleTask; fail("KISSKH_NO_VIDEO_SOURCE"); }
       var extractedRows = [], extractionAttempts = [];
       for (var i = 0; i < sources.length; i++) {
         var sourceInfo = diagnosticSource(sources[i].url), extractStartedAt = Date.now();
@@ -749,7 +730,6 @@
     parseStreamToken: parseStreamToken, catalogs: CATALOGS, homeIds: HOME_IDS.slice(), filters: FILTERS,
     djb2Hash: djb2Hash, generateV25Kkey: generateV25Kkey, generateKkey: generateKkey,
     episodeApiPath: episodeApiPath, subtitleApiPath: subtitleApiPath, directSourceRows: directSourceRows,
-    tickCounterCountdownUrl: tickCounterCountdownUrl, isTickCounterUrl: isTickCounterUrl,
     decryptSubtitleLine: decryptSubtitleLine, transformTxtBody: transformTxtBody,
     materializeSubtitles: materializeSubtitles
   };

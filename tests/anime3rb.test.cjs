@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const pluginPath = path.join(root, 'plugins', 'anime3rb', 'anime3rb.js');
 const manifestPath = path.join(root, 'plugins', 'anime3rb', 'manifest.json');
 const source = fs.readFileSync(pluginPath, 'utf8');
-const VERSION = '0.1.0-rc.8';
+const VERSION = '0.1.0-rc.9';
 const onePieceEpisodes = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-video-list.html'), 'utf8');
 const onePieceSeriesJsonLd = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime3rb', 'one-piece-series.json'), 'utf8');
 
@@ -39,6 +39,11 @@ const animeDetailsWithAliases = `<section style="background: url('https://images
  </section><div class="video-list"></div>`;
 const episodeHtml = `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/abc-def?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
 const episodePage = number => `<div wire:snapshot="{&quot;data&quot;:{&quot;video_url&quot;:&quot;https:\/\/video.vid3rb.com\/player\/one-piece-${number}?token=redacted&amp;expires=1999999999&quot;}}"></div>`;
+const mononokeDetailsHtml = fs.readFileSync(path.join(root, 'tests', 'fixtures', 'anime3rb', 'mononoke-movie-3-hebigami.html'), 'utf8');
+const mononokeSlug = 'mononoke-movie-3-hebigami';
+const mononokeTitleUrl = `https://anime3rb.com/titles/${mononokeSlug}`;
+const mononokeEpisodeId = `episode:${mononokeSlug}:1`;
+const mononokeEpisodeUrl = `https://anime3rb.com/episode/${mononokeSlug}/1`;
 const paddedEpisodePage = (size, html = episodeHtml) => html + `<!--${'x'.repeat(Math.max(0, size - html.length - 7))}-->`;
 const structuredEpisode = (slug, number, overrides = {}) => ({
   '@type': 'Episode', episodeNumber: String(number), name: `JSON episode ${number}`,
@@ -92,7 +97,7 @@ function livewireRoutes(html) {
   };
 }
 
-test('rc.8 manifest declares compatible types, home/catalog contracts and discover routes', () => {
+test('rc.9 manifest declares compatible types, home/catalog contracts and discover routes', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const scraper = manifest.scrapers[0];
   assert.equal(manifest.version, VERSION);
@@ -583,6 +588,104 @@ test('movie detail pages remain movies and expose all explicit parts', async () 
   const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml('فيلم', [1, 2]) }).plugin.getDetails({ id: 'movie:demo-anime' });
   assert.equal(result.item.type, 'movie');
   assert.deepEqual(Array.from(result.episodes, e => e.episode), [1, 2]);
+});
+test('Mononoke Movie 3 matching JSON-LD returns a movie without a synthetic episode and selects its real episode route', async () => {
+  let extractionRequest;
+  const { plugin, calls } = loadPlugin({
+    [mononokeTitleUrl]: mononokeDetailsHtml,
+    [mononokeEpisodeUrl]: episodeHtml
+  }, async raw => {
+    extractionRequest = JSON.parse(raw);
+    return JSON.stringify({ streams: [{ url: 'https://cdn.example/mononoke.mp4', type: 'mp4', quality: '1080p' }] });
+  });
+
+  const details = await plugin.getDetails({ id: `movie:${mononokeSlug}` });
+  assert.equal(details.item.nativeId, `movie:${mononokeSlug}`);
+  assert.equal(details.item.type, 'movie');
+  assert.deepEqual(Array.from(details.episodes), []);
+
+  const available = await plugin.getStreams({ id: `movie:${mononokeSlug}` });
+  assert.equal(available.options.length, 1);
+  const token = JSON.parse(available.options[0].token);
+  assert.equal(token.id, `movie:${mononokeSlug}`);
+  assert.equal(token.episodeId, mononokeEpisodeId);
+  assert.equal(token.page, mononokeEpisodeUrl);
+  assert.deepEqual(Array.from(calls, call => call.url), [mononokeTitleUrl, mononokeTitleUrl, mononokeEpisodeUrl]);
+
+  const resolved = await plugin.resolveStreamOption({ id: `movie:${mononokeSlug}`, token: available.options[0].token });
+  assert.equal(extractionRequest.scopeId, 'anime3rb');
+  assert.equal(extractionRequest.referrer, mononokeEpisodeUrl);
+  assert.equal(resolved.streams[0].url, 'https://cdn.example/mononoke.mp4');
+});
+test('legacy series ID remains identity-compatible and can resolve a confirmed single-part movie directly', async () => {
+  const legacyId = `series:${mononokeSlug}`;
+  const { plugin } = loadPlugin({ [mononokeTitleUrl]: mononokeDetailsHtml, [mononokeEpisodeUrl]: episodeHtml });
+  const details = await plugin.getDetails({ id: legacyId });
+  assert.equal(details.item.nativeId, legacyId);
+  assert.equal(details.item.type, 'series');
+  assert.deepEqual(Array.from(details.episodes, row => row.nativeId), [mononokeEpisodeId]);
+
+  const available = await plugin.getStreams({ id: legacyId });
+  const token = JSON.parse(available.options[0].token);
+  assert.equal(token.id, legacyId);
+  assert.equal(token.episodeId, mononokeEpisodeId);
+});
+test('legacy title ID remains readable and can resolve a confirmed movie without changing its old identity', async () => {
+  const legacyId = `title:${mononokeSlug}`;
+  const { plugin } = loadPlugin({ [mononokeTitleUrl]: mononokeDetailsHtml, [mononokeEpisodeUrl]: episodeHtml });
+  const details = await plugin.getDetails({ id: legacyId });
+  assert.equal(details.item.nativeId, legacyId);
+  assert.equal(details.item.type, 'anime');
+  assert.deepEqual(Array.from(details.episodes, row => row.nativeId), [mononokeEpisodeId]);
+
+  const available = await plugin.getStreams({ id: legacyId });
+  assert.equal(JSON.parse(available.options[0].token).id, legacyId);
+  assert.equal(JSON.parse(available.options[0].token).episodeId, mononokeEpisodeId);
+});
+test('multi-part confirmed movie retains explicit choices and never selects part one implicitly', async () => {
+  const html = `<script type="application/ld+json">${JSON.stringify({
+    '@context': 'https://schema.org', '@type': 'Movie',
+    '@id': 'https://anime3rb.com/titles/multi-film#title',
+    url: 'https://anime3rb.com/titles/multi-film'
+  })}</script>${detailHtml('فيلم', [1, 2]).replace(/demo-anime/g, 'multi-film')}`;
+  const { plugin } = loadPlugin({
+    'https://anime3rb.com/titles/multi-film': html,
+    'https://anime3rb.com/episode/multi-film/2': episodeHtml
+  });
+  const details = await plugin.getDetails({ id: 'movie:multi-film' });
+  assert.deepEqual(Array.from(details.episodes, row => row.nativeId), ['episode:multi-film:1', 'episode:multi-film:2']);
+  await assert.rejects(plugin.getStreams({ id: 'movie:multi-film' }), /ANIME3RB_MOVIE_PART_SELECTION_REQUIRED/);
+  const selected = await plugin.getStreams({ id: 'episode:multi-film:2' });
+  assert.equal(JSON.parse(selected.options[0].token).episodeId, 'episode:multi-film:2');
+});
+test('matching TVSeries and explicit OVA markers remain series and keep their episode identities', async () => {
+  const structuredSeries = structuredDetailHtml('one-episode-series', [1], [1]);
+  const series = await loadPlugin({ 'https://anime3rb.com/titles/one-episode-series': structuredSeries }).plugin.getDetails({ id: 'series:one-episode-series' });
+  assert.equal(series.item.type, 'series');
+  assert.equal(series.episodes.length, 1);
+
+  const ovaHtml = detailHtml('OVA', [1]).replace(/demo-anime/g, 'one-episode-ova');
+  const ova = await loadPlugin({ 'https://anime3rb.com/titles/one-episode-ova': ovaHtml }).plugin.getDetails({ id: 'series:one-episode-ova' });
+  assert.equal(ova.item.type, 'series');
+  assert.equal(ova.episodes.length, 1);
+});
+test('malformed, absent, unrelated, and mismatched JSON-LD never reclassify a title', async () => {
+  const slug = 'jsonld-fallback-series';
+  const titleUrl = `https://anime3rb.com/titles/${slug}`;
+  const wrongWork = `<script type="application/ld+json">${JSON.stringify({
+    '@context': 'https://schema.org', '@graph': [
+      { '@type': 'ItemPage', url: titleUrl, mainEntity: { '@id': `${titleUrl}#title` } },
+      { '@type': 'Movie', '@id': 'https://anime3rb.com/titles/other-work#title', url: 'https://anime3rb.com/titles/other-work' },
+      { '@type': 'Movie', '@id': `https://anime3rb.com.evil.example/titles/${slug}#title`, url: `https://anime3rb.com.evil.example/titles/${slug}` }
+    ]
+  })}</script>${detailHtml('مسلسل تلفزيوني', [1]).replace(/demo-anime/g, slug)}`;
+  const malformed = `<script type="application/ld+json">{invalid</script>${detailHtml('مسلسل تلفزيوني', [1]).replace(/demo-anime/g, slug)}`;
+  const absent = detailHtml('OVA', [1]).replace(/demo-anime/g, slug);
+  for (const html of [wrongWork, malformed, absent]) {
+    const result = await loadPlugin({ [titleUrl]: html }).plugin.getDetails({ id: `series:${slug}` });
+    assert.equal(result.item.type, 'series');
+    assert.equal(result.episodes.length, 1);
+  }
 });
 test('legacy cached anime title IDs still load details with the legacy identity', async () => {
   const result = await loadPlugin({ 'https://anime3rb.com/titles/demo-anime': detailHtml() }).plugin.getDetails({ id: 'title:demo-anime' });

@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "anime3rb";
-  var PLUGIN_VERSION = "0.1.0-rc.8";
+  var PLUGIN_VERSION = "0.1.0-rc.9";
   var BASE = "https://anime3rb.com";
   var PLAYER_HOST = "video.vid3rb.com";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36";
@@ -418,6 +418,74 @@
     if (/[\\%\s\u0000-\u001f\u007f]/.test(path)) return "";
     return path;
   }
+  function jsonLdRef(value) {
+    var raw = decodeEntities(String(value || "")).trim();
+    var match = /^https:\/\/([^\/?#]+)(\/[^?#]*)?(?:#([a-z0-9._:-]{1,80}))?$/i.exec(raw);
+    if (!match) return "";
+    var path = pathOfAnime3rb(raw);
+    if (!path) return "";
+    return path.replace(/\/$/, "") + (match[3] ? "#" + match[3] : "");
+  }
+  function jsonLdEntities(html) {
+    var re = /<script\b[^>]*\btype\s*=\s*(["'])application\/ld\+json(?:\s*;[^"']*)?\1[^>]*>([\s\S]*?)<\/script>/gi;
+    var match, scanned = 0, entities = [];
+    function collect(value, depth) {
+      if (!value || typeof value !== "object" || depth > 3) return;
+      if (Array.isArray(value)) {
+        value.slice(0, 64).forEach(function (entry) { collect(entry, depth + 1); });
+        return;
+      }
+      entities.push(value);
+      if (Array.isArray(value["@graph"])) collect(value["@graph"], depth + 1);
+      if (value.mainEntity && typeof value.mainEntity === "object") collect(value.mainEntity, depth + 1);
+    }
+    while ((match = re.exec(html || "")) && scanned < 32) {
+      scanned++;
+      if (match[2].length > MAX_BODY) continue;
+      try { collect(JSON.parse(match[2]), 0); } catch (_) {}
+    }
+    return entities;
+  }
+  function detailsContentType(html, slug) {
+    var expectedPath = "/titles/" + slug;
+    var entities = jsonLdEntities(html), linkedRefs = [];
+    entities.forEach(function (entity) {
+      if (!hasJsonLdType(entity, ["ItemPage", "WebPage"])) return;
+      var pageUrl = pathOfAnime3rb(entity.url || entity["@id"]);
+      if (pageUrl !== expectedPath && pageUrl !== expectedPath + "/") return;
+      var mainEntity = entity.mainEntity;
+      var ref = typeof mainEntity === "string" ? jsonLdRef(mainEntity) : jsonLdRef(mainEntity && mainEntity["@id"]);
+      if (ref) linkedRefs.push(ref);
+    });
+    linkedRefs = dedupe(linkedRefs, function (value) { return value; });
+    if (linkedRefs.length > 1) return null;
+    var expectedRef = linkedRefs[0] || "";
+    var matches = [];
+    entities.forEach(function (entity) {
+      var isMovie = hasJsonLdType(entity, ["Movie"]);
+      var isSeries = hasJsonLdType(entity, ["TVSeries", "CreativeWorkSeries"]);
+      if (isMovie === isSeries) return;
+      var entityUrl = entity.url ? pathOfAnime3rb(entity.url) : "";
+      var entityId = entity["@id"] ? jsonLdRef(entity["@id"]) : "";
+      var idPath = entityId ? entityId.split("#")[0] : "";
+      if ((entityUrl !== expectedPath && entityUrl !== expectedPath + "/") &&
+          (idPath !== expectedPath && idPath !== expectedPath + "/")) return;
+      if (entityUrl && entityUrl !== expectedPath && entityUrl !== expectedPath + "/") return;
+      if (entityId && idPath !== expectedPath && idPath !== expectedPath + "/") return;
+      if (expectedRef && entityId !== expectedRef) return;
+      matches.push(isMovie ? "movie" : "series");
+    });
+    matches = dedupe(matches, function (value) { return value; });
+    if (matches.length === 1) return matches[0];
+
+    // Fallback only to a type explicitly printed beside the title, never its name or URL.
+    var heading = firstRaw(html, /<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+    var markers = [], markerRe = /\(([^()]*)\)/g, marker;
+    while ((marker = markerRe.exec(heading || ""))) markers.push(cleanHtml(marker[1]).toLowerCase());
+    if (markers.some(function (value) { return /(?:^|\b)(?:movie|film)(?:\b|$)|فيلم/.test(value); })) return "movie";
+    if (markers.some(function (value) { return /(?:tv\s*series|television\s*series)|مسلسل\s*(?:تلفزيوني)?/.test(value); })) return "series";
+    return null;
+  }
   function jsonLdSeriesMatches(value, slug) {
     if (!value || typeof value !== "object" || !hasJsonLdType(value, ["TVSeries", "CreativeWorkSeries"])) return false;
     var expected = "/titles/" + slug;
@@ -528,9 +596,10 @@
     if (anidb) ids.anidb = anidb[1];
     return Object.keys(ids).length ? ids : undefined;
   }
-  function parseDetails(html, id) {
+  function parseDetails(html, id, typeOverride) {
     var parsed = parseId(id), title = first(html, /<h1\b[^>]*>[\s\S]*?<span\b[^>]*>([\s\S]*?)<\/span>/i);
     if (!title) fail("ANIME3RB_DETAILS_TITLE_MISSING");
+    var contentType = typeOverride || detailsContentType(html, parsed.slug) || parsed.type;
     var posterTag = /<img\b[^>]*alt\s*=\s*(["'])بوستر[\s\S]{0,500}?\1[^>]*>/i.exec(html);
     var backdropMatch = /<section\b[^>]*style\s*=\s*["'][^"']*background\s*:\s*url\(\s*['"]?([^)'"]+)/i.exec(html || "");
     var genres = [], genreRe = /<a\b[^>]*href\s*=\s*(["'])https:\/\/anime3rb\.com\/genre\/[^"']+\1[^>]*>([\s\S]*?)<\/a>/gi, gm;
@@ -543,7 +612,7 @@
     }
     if (!preferredSearchTitle && alternateTitles.length) preferredSearchTitle = alternateTitles[0];
     return {
-      pluginId: PLUGIN_ID, nativeId: parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type), type: parsed.type, title: bounded(title, 300),
+      pluginId: PLUGIN_ID, nativeId: parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, contentType), type: contentType, title: bounded(title, 300),
       poster: posterTag ? imageUrl(attr(posterTag[0], "src")) : undefined,
       backdrop: backdropMatch ? imageUrl(backdropMatch[1]) : undefined,
       description: bounded(first(html, /<p\b[^>]*class=["']synopsis["'][^>]*>([\s\S]*?)<\/p>/i), 10000) || undefined,
@@ -559,8 +628,19 @@
   async function getDetails(args) {
     var parsed = parseId(args && args.id); if (parsed.kind === "episode") parsed = { kind: "title", type: "series", slug: parsed.slug };
     var id = parsed.legacy ? "title:" + parsed.slug : titleId(parsed.slug, parsed.type);
-    var html = await requestHtml(urlFor(parsed), "details", { maxResponseBytes: MAX_BODY }), episodes = episodeRows(html, parsed.slug), item = parseDetails(html, id);
-    if (item.type !== parsed.type) {
+    var html = await requestHtml(urlFor(parsed), "details", { maxResponseBytes: MAX_BODY });
+    var detectedType = detailsContentType(html, parsed.slug);
+    // Keep the caller's typed identity for legacy series/title IDs: the host rejects a
+    // details result whose nativeId or type differs from the identity used to open it.
+    var identityType = parsed.type;
+    if (parsed.type === "movie" && detectedType === "series") {
+      diagnostic("details_failed", { host: "anime3rb.com", responseKind: "type_mismatch", failureCode: "ANIME3RB_DETAILS_TYPE_MISMATCH" });
+      fail("ANIME3RB_DETAILS_TYPE_MISMATCH");
+    }
+    var episodes = episodeRows(html, parsed.slug);
+    if (detectedType === "movie" && parsed.type === "movie" && episodes.length === 1) episodes = [];
+    var item = parseDetails(html, id, identityType);
+    if (item.type !== parsed.type || (!parsed.legacy && item.nativeId !== id)) {
       diagnostic("details_failed", { host: "anime3rb.com", responseKind: "type_mismatch", episodeCount: episodes.length, failureCode: "ANIME3RB_DETAILS_TYPE_MISMATCH" });
       fail("ANIME3RB_DETAILS_TYPE_MISMATCH");
     }
@@ -576,8 +656,11 @@
   async function getStreams(args) {
     var id = text(args && args.id), parsed = parseId(id), episode = parsed;
     if (parsed.kind === "title") {
-      if (parsed.type !== "movie") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
-      var titleHtml = await requestHtml(urlFor(parsed), "streams"), availableEpisodes = episodeRows(titleHtml);
+      var titleHtml = await requestHtml(urlFor(parsed), "streams", { maxResponseBytes: MAX_BODY });
+      var detectedType = detailsContentType(titleHtml, parsed.slug);
+      if (parsed.type !== "movie" && detectedType !== "movie") fail("ANIME3RB_EPISODE_STREAM_REQUIRED");
+      if (parsed.type === "movie" && detectedType === "series") fail("ANIME3RB_DETAILS_TYPE_MISMATCH");
+      var availableEpisodes = episodeRows(titleHtml, parsed.slug);
       if (availableEpisodes.length !== 1) {
         var movieFailure = availableEpisodes.length ? "ANIME3RB_MOVIE_PART_SELECTION_REQUIRED" : "ANIME3RB_EPISODE_MAPPING_FAILED";
         diagnostic("streams_failed", { host: "anime3rb.com", episodeCount: availableEpisodes.length, failureCode: movieFailure });
@@ -616,5 +699,5 @@
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search, getDetails: getDetails, getStreams: getStreams, resolveStreamOption: resolveStreamOption };
   if (root && root.module) root.module.exports = plugin;
-  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, mapSearchCards: mapSearchCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, alternateTitleRows: alternateTitleRows, externalIdsFromDetails: externalIdsFromDetails, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, queryUrl: queryUrl, cookieHeader: cookieHeader, componentTag: componentTag, catalogIds: HOME_IDS.slice() };
+  if (root && root.__YUME_ANIME3RB_TESTING__ && root.module) root.module.exports.__test = { decodeEntities: decodeEntities, mapTitleCards: mapTitleCards, mapVideoCards: mapVideoCards, mapSearchCards: mapSearchCards, homeSlices: homeSlices, parseId: parseId, titleId: titleId, episodeId: episodeId, episodeRows: episodeRows, detailsContentType: detailsContentType, alternateTitleRows: alternateTitleRows, externalIdsFromDetails: externalIdsFromDetails, parseDetails: parseDetails, playerUrl: playerUrl, mapStreams: mapStreams, hasNext: hasNext, queryUrl: queryUrl, cookieHeader: cookieHeader, componentTag: componentTag, catalogIds: HOME_IDS.slice() };
 })(typeof globalThis !== "undefined" ? globalThis : this);

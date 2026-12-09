@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "5tv",
+      "name": "5TV",
+      "version": "0.2.0-rc.14",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/manifest.json",
+      "manifestSha256": "a641402563d1b89363851e5c55f0174278b3e3581b9272ac9120b2454e475465",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/5tv.js",
+      "scriptSha256": "ea991b6120d9d423b3f0614f8ba51c88445cc132b094be266f4d446b26c324ef",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "anime3rb",
+      "name": "Anime3rb",
+      "version": "0.1.0-rc.9",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime3rb/manifest.json",
+      "manifestSha256": "4386b7f53183525bb93e5bead80b18fc4144f17b7ce082522847d986ec818fa3",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime3rb/anime3rb.js",
+      "scriptSha256": "37d8544a656c662ea0ef21d53ad82f488913f488ad7783b5ff4ec1ccf6ccdede",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "cimacloud",
+      "name": "CimaCloud — سيما كلاود",
+      "version": "0.1.2",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/cimacloud/manifest.json",
+      "manifestSha256": "0dd326fbbc771955ce635ae7a01dd1228564333e586c727962871f1a5928d2fa",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/cimacloud/cimacloud.js",
+      "scriptSha256": "de61f2d83188f2a6debb1ecb27a939a86fb6c71e1c57a1c116ac5a8467a3fd8b",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "dramaworld",
+      "name": "DramaWorld",
+      "version": "0.3.9-rc.4",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/dramaworld/manifest.json",
+      "manifestSha256": "2e3fe333eba5dd4f785467b5f2241bc026eacf6627b0c5e0bb27025e457cf7fa",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/dramaworld/dramaworld.js",
+      "scriptSha256": "726004a2cb6710fa782d64e090afb4eef007a62cca68318d04823b1540b62bdb",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "egywatch",
+      "name": "Egywatch",
+      "version": "0.1.0-rc.11",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/egywatch/manifest.json",
+      "manifestSha256": "2ad4b4ba29e0e1389a69203415c9732bcf3a2427c9e6c9fa26e17b4e53178934",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/egywatch/egywatch.js",
+      "scriptSha256": "343a6a7746a95c8111fdbd412720b3270fef57405d47de8e1d022c5a382a5e0e",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "kisskh",
+      "name": "Kisskh",
+      "version": "0.1.0-rc.15",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/manifest.json",
+      "manifestSha256": "09e7a290c99cc27a125ca9108bb9e1974ecf2d876af99097bba0ee608384c0f2",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/kisskh/kisskh.js",
+      "scriptSha256": "4890a5454e8c2a3cffd797ae756ce9e7d362711a5eb893070e876dbc3d14e5b3",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    },
+    {
+      "id": "oscar",
+      "name": "OscarTV",
+      "version": "2.0.20",
+      "apiVersion": 2,
+      "autoInstall": true,
+      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/manifest.json",
+      "manifestSha256": "a8f376bae79b7124402c190e41cb20df101f954108e7ebe98920b5a747b77d8d",
+      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/oscartv-v2.js",
+      "scriptSha256": "b369f95d93f7b6fb556f2081f314ac2c581ecad340c2887f10f549d5857799e2",
+      "capabilities": [
+        "home",
+        "search",
+        "details",
+        "streams"
+      ]
+    }
+  ]
+}

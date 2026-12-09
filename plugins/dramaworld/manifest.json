@@ -15,7 +15,7 @@
         "tv"
       ],
       "enabled": true,
-      "autoInstall": false,
+      "autoInstall": true,
       "hasSettings": true,
       "contentLanguage": [
         "ar"

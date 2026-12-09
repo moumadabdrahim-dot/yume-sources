@@ -13,7 +13,7 @@
       "filename": "kisskh.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
-      "autoInstall": false,
+      "autoInstall": true,
       "hasSettings": false,
       "contentLanguage": ["ar", "en"],
       "apiVersion": 2,

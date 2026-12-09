@@ -79,7 +79,7 @@ test('manifest declares an isolated API v2 release candidate with stable catalog
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');
   assert.equal(source.pluginId, '5tv');
-  assert.equal(source.autoInstall, false);
+  assert.equal(source.autoInstall, true);
   assert.deepEqual(source.capabilities, ['home', 'search', 'details', 'streams']);
   assert.ok(!source.catalogs.some(row => row.id === 'latest-episodes'));
   assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => [row.id, row.type, row.title]), homeCatalogs);

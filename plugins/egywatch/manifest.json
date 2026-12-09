@@ -13,7 +13,7 @@
       "filename": "egywatch.js",
       "supportedTypes": ["movie", "tv", "anime"],
       "enabled": true,
-      "autoInstall": false,
+      "autoInstall": true,
       "hasSettings": false,
       "contentLanguage": ["ar"],
       "apiVersion": 2,

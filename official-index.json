@@ -4,13 +4,13 @@
     {
       "id": "5tv",
       "name": "5TV",
-      "version": "0.2.0-rc.14",
+      "version": "0.2.0-rc.15",
       "apiVersion": 2,
       "autoInstall": true,
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/manifest.json",
-      "manifestSha256": "a641402563d1b89363851e5c55f0174278b3e3581b9272ac9120b2454e475465",
+      "manifestSha256": "32e45b1f78d75b92d236133e02d19fe003c08b39d93a29faf54b719166835367",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/5tv.js",
-      "scriptSha256": "ea991b6120d9d423b3f0614f8ba51c88445cc132b094be266f4d446b26c324ef",
+      "scriptSha256": "dd0867967551997282759860769445c8b869278c14ba3378c89be93503396bef",
       "capabilities": [
         "home",
         "search",

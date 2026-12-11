@@ -72,9 +72,9 @@ function loadPlugin(routes = {}, extra = {}) {
 test('manifest declares an isolated API v2 release candidate with stable catalogs', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.version, '0.2.0-rc.14');
-  assert.equal(manifest.scrapers[0].version, '0.2.0-rc.14');
-  assert.match(script, /var PLUGIN_VERSION = "0\.2\.0-rc\.14";/);
+  assert.equal(manifest.version, '0.2.0-rc.15');
+  assert.equal(manifest.scrapers[0].version, '0.2.0-rc.15');
+  assert.match(script, /var PLUGIN_VERSION = "0\.2\.0-rc\.15";/);
   assert.equal(manifest.scrapers.length, 1);
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');
@@ -1071,4 +1071,113 @@ test('empty filtered results are successful while network failures remain errors
   assert.equal(empty.page.hasMore, false);
   const failed = loadPlugin().plugin;
   await assert.rejects(() => failed.getCatalog({ catalogId: 'discover-movies', type: 'movie', filters }), /NETWORK_ERROR/);
+});
+const workerFixtureUrl = 'https://71stream-secure-stream.5tv.workers.dev/originals/fixture-video.mp4?h=fixture%2Fhash&s=fixture_signature-~&e=4102444800';
+test('71Stream Worker MP4 preserves original URL and validates trust, path, signatures and expiry', () => {
+  const parser = loadPlugin().plugin.__test.extract71StreamMediaFromHtml;
+  assert.equal(parser(dataPageResponse(workerFixtureUrl)).url, workerFixtureUrl);
+  for (const invalid of [
+    workerFixtureUrl.replace('https:', 'http:'),
+    workerFixtureUrl.replace('71stream-secure-stream.5tv.workers.dev', 'other.workers.dev'),
+    workerFixtureUrl.replace('/originals/', '/originals/../'),
+    workerFixtureUrl.replace('/originals/', '/originals/%2e%2e/'),
+    workerFixtureUrl.replace('.mp4?', '.txt?'),
+    workerFixtureUrl.replace('&s=fixture_signature-~', ''),
+    workerFixtureUrl + '&s=duplicate',
+    workerFixtureUrl + '&%73=duplicate',
+    workerFixtureUrl + '&e=4102444800',
+    workerFixtureUrl + '&h=duplicate',
+    workerFixtureUrl.replace('?h=fixture%2Fhash&', '?'),
+    workerFixtureUrl.replace('&e=4102444800', ''),
+    workerFixtureUrl.replace('4102444800', '1'),
+  ]) assert.throws(() => parser(dataPageResponse(invalid)), /71STREAM_MEDIA_(URL|SIGNATURE|EXPIRED)/);
+});
+
+test('71Stream Worker resolve forwards exact MP4 and player Referer to central verification', async () => {
+  const id = '5tv:movie:home-alone-1990';
+  const page = 'https://5tv.rest/movie/home-alone-1990/';
+  const embed = 'https://71stream.one/embed/PD4AEWZuud';
+  const signedEmbed = `${embed}?ftv_exp=4102444800&ftv_sig=short-lived-fixture`;
+  const originalMp4 = workerFixtureUrl;
+  const html = dataPageResponse(originalMp4, { downloadAccessUrl: 'https://71stream.one/download/file?ftv_exp=1&ftv_sig=not-media' });
+  const routes = { [page]: fixture('movie.html') };
+  const extractorCalls = [];
+  const { plugin, calls, diagnostics } = loadPlugin(routes, {
+    async fetch(url, options = {}) {
+      calls.push({ url, options });
+      if (options.method === 'POST') return htmlResponse(JSON.stringify({ success: true, data: { url: signedEmbed } }), url);
+      if (url === signedEmbed) return htmlResponse(html, url);
+      const body = routes[url];
+      if (body) return htmlResponse(body, url);
+      throw new Error('unexpected test request');
+    },
+    async __yume_extract_v1(raw) {
+      extractorCalls.push(JSON.parse(raw));
+      return JSON.stringify({ streams: [{ url: originalMp4, type: 'mp4' }] });
+    },
+  });
+
+  const listed = await plugin.getStreams({ id });
+  const option = listed.options.map(row => JSON.parse(row.token)).find(row => row.url === embed);
+  const resolved = await plugin.resolveStreamOption({ id, token: JSON.stringify(option) });
+  const embedCall = calls.find(call => call.url === signedEmbed);
+  assert.equal(embedCall.options.timeoutMs, 15000);
+  assert.equal(embedCall.options.headers.Referer, page);
+  assert.equal(extractorCalls.length, 1);
+  assert.equal(extractorCalls[0].url, originalMp4, 'props.url must retain every original X-Amz byte');
+  assert.equal(extractorCalls[0].scopeId, '5tv');
+  assert.equal(extractorCalls[0].referrer, 'https://71stream.one/');
+  assert.equal(extractorCalls[0].headers.Referer, 'https://71stream.one/');
+  assert.equal(extractorCalls[0].perAttemptTimeoutMs, 6000, 'the ordinary central verification budget remains enabled');
+  assert.ok(!extractorCalls[0].url.includes('ftv_sig'));
+  assert.ok(extractorCalls[0].url.includes('s=fixture_signature-~'));
+  assert.equal(resolved.streams[0].url, originalMp4);
+  assert.equal(resolved.streams[0].type, 'mp4');
+  assert.ok(!JSON.stringify(diagnostics).includes('short-lived-fixture'));
+  assert.ok(!JSON.stringify(diagnostics).includes('fake-signature'));
+  assert.ok(!JSON.stringify(diagnostics).includes('X-Amz-'));
+  assert.ok(!JSON.stringify(diagnostics).includes('ftv_sig='));
+});
+test('71Stream Arabic episode follows fetch navigation then signs, reads Embed and forwards Worker MP4', async () => {
+  const id = '5tv:episode:حلقة-اختبار-1';
+  const page = `https://5tv.rest/episode/${encodeURIComponent('حلقة-اختبار-1')}/`;
+  const embed = 'https://71stream.one/embed/fixture';
+  const signedEmbed = `${embed}?ftv_exp=4102444800&ftv_sig=synthetic`;
+  const navigation = [];
+  const sequence = [];
+  const { plugin } = loadPlugin({}, {
+    async fetch(url, options = {}) {
+      sequence.push(options.method || 'GET');
+      assert.ok(!/[\u0600-\u06ff]/.test(url), 'wire URL must encode Arabic');
+      if (url === page) {
+        // FetchBridge follows redirects; model that transport contract explicitly.
+        assert.notEqual(options.redirect, 'manual');
+        navigation.push(['5tv.rest', 302], ['ur5ive.vip', 302], ['5tv.rest', 200]);
+        return htmlResponse(`<html><script>window.FTV_SERVER_FRONTEND = {"objectId":123};</script><button class="ftv-watch-tab" data-server-id="456" data-server-url="${embed}"><strong>71Stream</strong></button></html>`, page);
+      }
+      if (options.method === 'POST') {
+        assert.equal(url, 'https://5tv.rest/wp-admin/admin-ajax.php');
+        assert.equal(options.headers.Origin, 'https://5tv.rest');
+        assert.equal(options.headers.Referer, page);
+        assert.match(options.body, /action=ftv_71_access_url&object_id=123&server_id=456&server_type=watch/);
+        return htmlResponse(JSON.stringify({ success: true, data: { url: signedEmbed } }), url);
+      }
+      assert.equal(url, signedEmbed);
+      assert.equal(options.headers.Referer, page);
+      return htmlResponse(dataPageResponse(workerFixtureUrl, { thumbnail: 'https://71stream.one/missing.jpg' }), url);
+    },
+    async __yume_extract_v1(raw) {
+      sequence.push('EXTRACT');
+      const args = JSON.parse(raw);
+      assert.equal(args.url, workerFixtureUrl);
+      assert.equal(args.headers.Referer, 'https://71stream.one/');
+      return JSON.stringify({ streams: [{ url: args.url, type: 'mp4', headers: args.headers }] });
+    },
+  });
+  const options = await plugin.getStreams({ id });
+  assert.equal(options.options.length, 1);
+  const result = await plugin.resolveStreamOption({ id, token: options.options[0].token });
+  assert.equal(result.streams[0].url, workerFixtureUrl);
+  assert.deepEqual(sequence, ['GET', 'POST', 'GET', 'EXTRACT']);
+  assert.deepEqual(navigation, [['5tv.rest', 302], ['ur5ive.vip', 302], ['5tv.rest', 200]]);
 });

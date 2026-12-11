@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.0-rc.14";
+  var PLUGIN_VERSION = "0.2.0-rc.15";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
@@ -629,6 +629,29 @@
     }
     var mime = text(p.mime).trim().toLowerCase();
     if (mime === 'video/mp4') {
+      if (parts[1] === '71stream-secure-stream.5tv.workers.dev') {
+        if (!/^https:\/\//.test(url) || !/^\/originals\/[a-z0-9_-][a-z0-9._~-]*\.mp4$/i.test(parts[2]) || !parts[3]) {
+          throw new Error('71STREAM_MEDIA_URL_INVALID');
+        }
+        var workerValues = Object.create(null);
+        try {
+          parts[3].split('&').forEach(function (piece) {
+            var eq = piece.indexOf('=');
+            var key = decodeURIComponent(eq < 0 ? piece : piece.slice(0, eq));
+            var value = decodeURIComponent(eq < 0 ? '' : piece.slice(eq + 1));
+            if (!workerValues[key]) workerValues[key] = [];
+            workerValues[key].push(value);
+          });
+        } catch (_) { throw new Error('71STREAM_MEDIA_SIGNATURE_INVALID'); }
+        ['s', 'e', 'h'].forEach(function (key) {
+          if (!workerValues[key] || workerValues[key].length !== 1 || !workerValues[key][0] || /[\s\u0000-\u001f]/.test(workerValues[key][0])) {
+            throw new Error('71STREAM_MEDIA_SIGNATURE_INVALID');
+          }
+        });
+        if (!/^[0-9]{1,12}$/.test(workerValues.e[0])) throw new Error('71STREAM_MEDIA_SIGNATURE_INVALID');
+        if (Number(workerValues.e[0]) <= Math.floor(Date.now() / 1000)) throw new Error('71STREAM_MEDIA_EXPIRED');
+        return { url: url, type: 'mp4', host: parts[1] };
+      }
       if (!/^(?:[a-z0-9-]+\.)*r2\.cloudflarestorage\.com$/i.test(parts[1]) ||
           !/\.mp4$/i.test(parts[2]) || !parts[3]) {
         throw new Error('71STREAM_MEDIA_URL_INVALID');
@@ -725,7 +748,7 @@
           fail("5TV_" + parserFailure);
         }
         extractionUrl = media.url;
-        if (media.type === "hls") {
+        if (media.type === "hls" || media.host === "71stream-secure-stream.5tv.workers.dev") {
           // Native Media3 does not apply browser CORS policy; retain the player-page Referer only.
           extractionReferrer = "https://71stream.one/";
           extractionHeaders.Referer = extractionReferrer;

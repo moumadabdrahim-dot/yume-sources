@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.0-rc.15";
+  var PLUGIN_VERSION = "0.2.0";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
@@ -628,9 +628,13 @@
       throw new Error('71STREAM_MEDIA_URL_INVALID');
     }
     var mime = text(p.mime).trim().toLowerCase();
-    if (mime === 'video/mp4') {
+    if (mime === 'video/mp4' || (mime === 'application/vnd.apple.mpegurl' && parts[1] === '71stream-secure-stream.5tv.workers.dev')) {
       if (parts[1] === '71stream-secure-stream.5tv.workers.dev') {
-        if (!/^https:\/\//.test(url) || !/^\/originals\/[a-z0-9_-][a-z0-9._~-]*\.mp4$/i.test(parts[2]) || !parts[3]) {
+        var workerHls = mime === 'application/vnd.apple.mpegurl';
+        var workerPathValid = workerHls
+          ? /^\/hls\/[a-z0-9_-][a-z0-9_~-]*\/playlist\.m3u8$/i.test(parts[2])
+          : /^\/originals\/[a-z0-9_-][a-z0-9._~-]*\.mp4$/i.test(parts[2]);
+        if (!/^https:\/\//.test(url) || !workerPathValid || !parts[3]) {
           throw new Error('71STREAM_MEDIA_URL_INVALID');
         }
         var workerValues = Object.create(null);
@@ -650,7 +654,7 @@
         });
         if (!/^[0-9]{1,12}$/.test(workerValues.e[0])) throw new Error('71STREAM_MEDIA_SIGNATURE_INVALID');
         if (Number(workerValues.e[0]) <= Math.floor(Date.now() / 1000)) throw new Error('71STREAM_MEDIA_EXPIRED');
-        return { url: url, type: 'mp4', host: parts[1] };
+        return { url: url, type: workerHls ? 'hls' : 'mp4', host: parts[1] };
       }
       if (!/^(?:[a-z0-9-]+\.)*r2\.cloudflarestorage\.com$/i.test(parts[1]) ||
           !/\.mp4$/i.test(parts[2]) || !parts[3]) {

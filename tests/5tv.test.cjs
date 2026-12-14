@@ -72,9 +72,9 @@ function loadPlugin(routes = {}, extra = {}) {
 test('manifest declares the stable API v2 release with stable catalogs', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.version, '0.2.0');
-  assert.equal(manifest.scrapers[0].version, '0.2.0');
-  assert.match(script, /var PLUGIN_VERSION = "0\.2\.0";/);
+  assert.equal(manifest.version, '0.2.1');
+  assert.equal(manifest.scrapers[0].version, '0.2.1');
+  assert.match(script, /var PLUGIN_VERSION = "0\.2\.1";/);
   assert.equal(manifest.scrapers.length, 1);
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');
@@ -91,16 +91,19 @@ test('manifest declares the stable API v2 release with stable catalogs', () => {
   assert.deepEqual(source.catalogs.find(row => row.id === 'discover-series').filters.map(filter => filter.key), ['category', 'genre', 'year']);
 });
 
-test('TMDB title cleanup extracts confident Latin series titles without changing the source title', () => {
+test('TMDB title cleanup extracts trusted Latin titles on either side of Arabic and leaves native titles intact', () => {
   const { plugin } = loadPlugin();
   const clean = plugin.__test.cleanTitleForTmdb;
   const samples = [
     ['أسطورة البحر الأزرق The Legend of the Blue Sea', 'The Legend of the Blue Sea'],
+    ['Tantara ثمن الأضواء', 'Tantara'],
+    ['ثمن الأضواء Tantara', 'Tantara'],
     ['أصدقائي الأعزاء Dear My Friends', 'Dear My Friends'],
     ["غريب: حكايات جونجي إيتو للليالي التي لا نوم فيها Strange: Junji Ito's Tales for Sleepless Nights", "Strange: Junji Ito's Tales for Sleepless Nights"],
     ['Attack on Titan', 'Attack on Titan'],
+    ['Tantara', 'Tantara'],
     ['مسلسل عربي فقط', 'مسلسل عربي فقط'],
-    ['مسلسل Alpha', 'مسلسل Alpha'],
+    ['مسلسل Alpha', 'Alpha'],
     ['مسلسل عربي S2: الحلقة 10', 'مسلسل عربي S2: الحلقة 10'],
   ];
   for (const [title, expected] of samples) assert.equal(clean(title, 'series'), expected);
@@ -108,8 +111,9 @@ test('TMDB title cleanup extracts confident Latin series titles without changing
   assert.equal(searchTitle(samples[0][0], 'series'), samples[0][1]);
   assert.equal(searchTitle(samples[1][0], 'series'), samples[1][1]);
   assert.equal(searchTitle(samples[2][0], 'series'), samples[2][1]);
-  assert.equal(searchTitle(samples[3][0], 'series'), undefined);
-  assert.equal(searchTitle(samples[4][0], 'series'), undefined);
+  assert.equal(searchTitle('Tantara', 'series'), undefined);
+  assert.equal(searchTitle('مسلسل عربي فقط', 'series'), undefined);
+  assert.equal(searchTitle('Attack on Titan', 'series'), undefined);
 
   const sourceItem = { pluginId: '5tv', nativeId: '5tv:series:the-legend', type: 'series', title: samples[0][0], year: 2022 };
   const snapshot = structuredClone(sourceItem);
@@ -133,6 +137,8 @@ test('TMDB movie title cleanup removes only a matching trusted trailing producti
   assert.equal(clean('Film 2021 Remastered', 'movie', 2021), 'Film 2021 Remastered');
   assert.equal(clean('The Batman 2022', 'series', 2022), 'The Batman 2022');
   assert.equal(clean('The Batman 2022', 'unknown', 2022), 'The Batman 2022');
+  assert.equal(clean('Tantara ثمن الأضواء 2022', 'movie', 2022), 'Tantara');
+  assert.equal(clean('ثمن الأضواء Tantara', 'movie', 2022), 'Tantara');
   const searchTitle = plugin.__test.searchTitleForTmdb;
   assert.equal(searchTitle('The Batman 2022', 'movie', 2022), 'The Batman');
   assert.equal(searchTitle('Inception 2010', 'movie', 2010), 'Inception');
@@ -141,47 +147,50 @@ test('TMDB movie title cleanup removes only a matching trusted trailing producti
   assert.equal(searchTitle('Blade Runner 2049', 'movie', 2049), 'Blade Runner');
 });
 
-test('title normalization is emitted only as a separate searchTitle field', async () => {
+test('the same title cleanup feeds display and TMDB matching for poster cards and details', async () => {
   const { plugin } = loadPlugin({
     'https://5tv.rest/movie/home-alone-2022/': '<section class="ftv-content-hero"><h1 class="ftv-content-hero__title">Home Alone 2022</h1><div class="ftv-content-hero__year"><a>2022</a></div></section>',
   });
   const cardHtml = '<article class="ftv-home-poster-card"><a class="ftv-home-poster-card__title" href="https://5tv.rest/movie/home-alone-2022/">Home Alone 2022</a><span class="ftv-poster-badge--year">2022</span></article>';
   const catalogItem = plugin.__test.posterCard(cardHtml);
-  assert.equal(catalogItem.title, 'Home Alone 2022');
+  assert.equal(catalogItem.title, 'Home Alone');
   assert.equal(catalogItem.searchTitle, 'Home Alone');
+  assert.equal(catalogItem.year, 2022);
+  assert.equal(catalogItem.nativeId, '5tv:movie:home-alone-2022');
   assert.equal(catalogItem.originalTitle, undefined);
 
   const details = await plugin.getDetails({ id: '5tv:movie:home-alone-2022' });
-  assert.equal(details.item.title, 'Home Alone 2022');
+  assert.equal(details.item.title, 'Home Alone');
   assert.equal(details.item.searchTitle, 'Home Alone');
+  assert.equal(details.item.year, 2022);
 });
 
-test('clean search titles reach Home, Catalog, Search, and Details without changing display titles', async () => {
-  const seriesCard = '<article class="ftv-home-poster-card"><a class="ftv-home-poster-card__title" href="https://5tv.rest/series/legend/">أسطورة البحر الأزرق The Legend of the Blue Sea</a><img src="https://5tv.rest/legend.jpg"></article>';
+test('clean display titles and TMDB titles stay consistent across Home, Catalog, Search, and Details', async () => {
+  const seriesCard = '<article class="ftv-home-poster-card"><a class="ftv-home-poster-card__title" href="https://5tv.rest/series/legend/">Tantara ثمن الأضواء</a><img src="https://5tv.rest/legend.jpg"></article>';
   const movieCard = '<article class="ftv-home-poster-card"><a class="ftv-home-poster-card__title" href="https://5tv.rest/movie/the-batman/">The Batman 2022</a><span class="ftv-poster-badge--year">2022</span><img src="https://5tv.rest/batman.jpg"></article>';
-  const detailPage = '<section class="ftv-content-hero"><h1 class="ftv-content-hero__title">The Batman 2022</h1><div class="ftv-content-hero__year"><a>2022</a></div></section>';
+  const detailPage = '<section class="ftv-content-hero"><h1 class="ftv-content-hero__title">ثمن الأضواء Tantara</h1><img src="https://5tv.rest/legend.jpg"></section>';
   const routes = {};
   for (const [id, type] of homeCatalogs) routes[`https://5tv.rest${catalogPaths[id]}`] = type === 'movie' ? movieCard : seriesCard;
-  routes['https://5tv.rest/search/?q=Legend'] = seriesCard;
-  routes['https://5tv.rest/movie/the-batman/'] = detailPage;
+  routes['https://5tv.rest/search/?q=Tantara'] = seriesCard;
+  routes['https://5tv.rest/series/legend/'] = detailPage;
   const { plugin } = loadPlugin(routes);
 
   const home = await plugin.getHome();
   const homeSeries = home.sections.find(section => section.id === 'korean-drama').items[0];
-  assert.equal(homeSeries.title, 'أسطورة البحر الأزرق The Legend of the Blue Sea');
-  assert.equal(homeSeries.searchTitle, 'The Legend of the Blue Sea');
+  assert.equal(homeSeries.title, 'Tantara');
+  assert.equal(homeSeries.searchTitle, 'Tantara');
 
   const catalog = await plugin.getCatalog({ catalogId: 'korean-drama', type: 'series' });
   assert.equal(catalog.items[0].title, homeSeries.title);
   assert.equal(catalog.items[0].searchTitle, homeSeries.searchTitle);
 
-  const search = await plugin.search({ groupId: 'series', query: 'Legend' });
+  const search = await plugin.search({ groupId: 'series', query: 'Tantara' });
   assert.equal(search.items[0].title, homeSeries.title);
   assert.equal(search.items[0].searchTitle, homeSeries.searchTitle);
 
-  const details = await plugin.getDetails({ id: '5tv:movie:the-batman' });
-  assert.equal(details.item.title, 'The Batman 2022');
-  assert.equal(details.item.searchTitle, 'The Batman');
+  const details = await plugin.getDetails({ id: '5tv:series:legend' });
+  assert.equal(details.item.title, 'Tantara');
+  assert.equal(details.item.searchTitle, 'Tantara');
 });
 
 test('native identities are reversible, source-scoped, and separate all kinds', () => {

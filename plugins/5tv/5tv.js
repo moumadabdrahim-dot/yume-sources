@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.0";
+  var PLUGIN_VERSION = "0.2.1";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
@@ -91,35 +91,42 @@
     var normalizedType = String(type || "").toLowerCase();
     if (!original) return original;
 
-    if (normalizedType === "series" || normalizedType === "tv") {
-      var lastArabicIndex = -1;
-      var arabic = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/;
-      for (var i = 0; i < original.length; i++) if (arabic.test(original.charAt(i))) lastArabicIndex = i;
-      if (lastArabicIndex < 0) return original;
-
-      var candidate = original.slice(lastArabicIndex + 1).replace(/^[\s:：|\u2013\u2014-]+/, "").trim();
-      if (!candidate || arabic.test(candidate)) return original;
-      var latinWords = candidate.match(/[A-Za-z\u00c0-\u024f]+/g) || [];
-      if (latinWords.length < 2) return original;
-      return candidate;
-    }
-
+    var cleaned = original;
     if (normalizedType === "movie") {
       var trustedYear = normalizeDigits(year == null ? "" : year).trim();
-      if (!/^20\d{2}$/.test(trustedYear)) return original;
-      var ending = /(?:\s+\(([^()]{4})\)|\s+([0-9٠-٩۰-۹]{4}))\s*$/.exec(original);
-      if (!ending) return original;
-      var titleYear = normalizeDigits(ending[1] || ending[2]);
-      if (titleYear !== trustedYear) return original;
-      var withoutYear = original.slice(0, ending.index).trim();
-      return withoutYear || original;
+      if (/^20\d{2}$/.test(trustedYear)) {
+        var ending = /(?:\s+\(([^()]{4})\)|\s+([0-9٠-٩۰-۹]{4}))\s*$/.exec(cleaned);
+        if (ending && normalizeDigits(ending[1] || ending[2]) === trustedYear) {
+          cleaned = cleaned.slice(0, ending.index).trim() || cleaned;
+        }
+      }
+    } else if (normalizedType !== "series" && normalizedType !== "tv") {
+      return original;
     }
 
-    return original;
+    var firstArabicIndex = -1, lastArabicIndex = -1;
+    var arabic = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/;
+    for (var i = 0; i < cleaned.length; i++) {
+      if (arabic.test(cleaned.charAt(i))) {
+        if (firstArabicIndex < 0) firstArabicIndex = i;
+        lastArabicIndex = i;
+      }
+    }
+    if (firstArabicIndex < 0) return cleaned;
+
+    var prefix = cleaned.slice(0, firstArabicIndex).replace(/[\s:：|\u2013\u2014-]+$/, "").trim();
+    var suffix = cleaned.slice(lastArabicIndex + 1).replace(/^[\s:：|\u2013\u2014-]+/, "").trim();
+    if (prefix && suffix) return cleaned;
+
+    var candidate = prefix || suffix;
+    if (!candidate || arabic.test(candidate) || !/^[A-Za-z\u00c0-\u024f0-9\s'’.,:;!?&()+\-\u2013\u2014]+$/.test(candidate)) return cleaned;
+    var latinLetters = candidate.match(/[A-Za-z\u00c0-\u024f]/g) || [];
+    return latinLetters.length >= 2 ? candidate : cleaned;
+
   }
-  function searchTitleForTmdb(title, type, year) {
+  function searchTitleForTmdb(title, type, year, cleanedTitle) {
     var source = title == null ? "" : String(title).trim();
-    var cleaned = cleanTitleForTmdb(source, type, year).trim();
+    var cleaned = (cleanedTitle == null ? cleanTitleForTmdb(source, type, year) : String(cleanedTitle)).trim();
     return cleaned && cleaned !== source ? bounded(cleaned, 180) : undefined;
   }
   function signedWatchHost(url) {
@@ -274,8 +281,9 @@
     if (!title) return null;
     var img = firstMatchRaw(block, /<img\b[^>]*>/i);
     var year = positiveInt(firstMatch(block, /(?:ftv-poster-badge--year|ftv-tax-card__year)[^>]*>([\s\S]*?)<\/span>/i));
-    title = bounded(title, 180);
-    var searchTitle = searchTitleForTmdb(title, type, year);
+    var originalTitle = bounded(title, 180);
+    title = bounded(cleanTitleForTmdb(originalTitle, type, year), 180) || originalTitle;
+    var searchTitle = searchTitleForTmdb(originalTitle, type, year, title);
     var item = { pluginId: PLUGIN_ID, nativeId: idFor(type === "movie" ? "m" : "s", parts.slug), type: type, title: title, poster: imageUrl(attr(img, "src")), year: year || undefined };
     if (searchTitle) item.searchTitle = searchTitle;
     return item;
@@ -441,9 +449,10 @@
     var backdrop = firstMatch(styleTag, /--ftv-backdrop\s*:\s*url\s*\(\s*['"]?([^'"\)]+)['"]?\s*\)/i);
     var genres = [], genreRe = /ftv-content-chip--genre[^>]*>([\s\S]*?)<\/a>/gi, gm; while ((gm = genreRe.exec(hero))) genres.push(decodeEntities(gm[1]));
     var runtimeText = firstMatch(hero, /(?:المدة|الوقت|مدة العرض)[^0-9٠-٩۰-۹]{0,30}([0-9٠-٩۰-۹]{1,4})/i);
-    title = bounded(title, 300);
+    var originalTitle = bounded(title, 300);
     var year = positiveInt(firstMatch(hero, /ftv-content-hero__year[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i)) || undefined;
-    var searchTitle = searchTitleForTmdb(title, type, year);
+    title = bounded(cleanTitleForTmdb(originalTitle, type, year), 300) || originalTitle;
+    var searchTitle = searchTitleForTmdb(originalTitle, type, year, title);
     var details = { pluginId: PLUGIN_ID, nativeId: nativeId, type: type, title: title, poster: imageUrl(attr(posterTag, "src")), backdrop: imageUrl(backdrop), description: bounded(firstMatch(hero, /ftv-content-hero__description[^>]*>([\s\S]*?)<\/div>/i), 10000) || undefined, year: year, genres: dedupe(genres.filter(Boolean), function (v) { return v; }).slice(0, 30), runtime: positiveInt(runtimeText) || undefined, hasParentStreams: type === "movie", episodes: [] };
     if (searchTitle) details.searchTitle = searchTitle;
     return details;

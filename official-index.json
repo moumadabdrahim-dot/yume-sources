@@ -102,24 +102,9 @@
         "details",
         "streams"
       ]
-    },
-    {
-      "id": "oscar",
-      "name": "OscarTV",
-      "version": "2.0.20",
-      "apiVersion": 2,
-      "autoInstall": true,
-      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/manifest.json",
-      "manifestSha256": "a8f376bae79b7124402c190e41cb20df101f954108e7ebe98920b5a747b77d8d",
-      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/oscartv-v2.js",
-      "scriptSha256": "b369f95d93f7b6fb556f2081f314ac2c581ecad340c2887f10f549d5857799e2",
-      "capabilities": [
-        "home",
-        "search",
-        "details",
-        "streams"
-      ]
     }
   ],
-  "disabledPluginIds": []
+  "disabledPluginIds": [
+    "oscar"
+  ]
 }

@@ -19,23 +19,6 @@
       ]
     },
     {
-      "id": "anime3rb",
-      "name": "Anime3rb",
-      "version": "0.1.0-rc.9",
-      "apiVersion": 2,
-      "autoInstall": true,
-      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime3rb/manifest.json",
-      "manifestSha256": "4386b7f53183525bb93e5bead80b18fc4144f17b7ce082522847d986ec818fa3",
-      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime3rb/anime3rb.js",
-      "scriptSha256": "37d8544a656c662ea0ef21d53ad82f488913f488ad7783b5ff4ec1ccf6ccdede",
-      "capabilities": [
-        "home",
-        "search",
-        "details",
-        "streams"
-      ]
-    },
-    {
       "id": "cimacloud",
       "name": "CimaCloud — سيما كلاود",
       "version": "0.1.2",
@@ -102,24 +85,10 @@
         "details",
         "streams"
       ]
-    },
-    {
-      "id": "oscar",
-      "name": "OscarTV",
-      "version": "2.0.20",
-      "apiVersion": 2,
-      "autoInstall": true,
-      "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/manifest.json",
-      "manifestSha256": "0fc1f3f6891d32c7bdba1859f26dec5dc476b6b283ebf8faa76af79368555bc4",
-      "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/oscartv-v2.js",
-      "scriptSha256": "b369f95d93f7b6fb556f2081f314ac2c581ecad340c2887f10f549d5857799e2",
-      "capabilities": [
-        "home",
-        "search",
-        "details",
-        "streams"
-      ]
     }
   ],
-  "disabledPluginIds": []
+  "disabledPluginIds": [
+    "anime3rb",
+    "oscar"
+  ]
 }

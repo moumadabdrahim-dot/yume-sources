@@ -5,12 +5,30 @@ Use `node tools/generate-official-index.cjs --check` to validate it without writ
 It is separate from the root OscarTV manifest. Schema version 1 lists the
 plugin ID, name, version, API version, auto-install policy, capabilities,
 manifest and script URLs, and SHA-256 digests of their repository bytes.
+It also includes a sorted `disabledPluginIds` array, which is empty when
+no official plugin is centrally disabled.
 
-The generator considers `plugins/*/manifest.json` with `autoInstall: true`,
-skips lab directories, and includes the root single-plugin OscarTV manifest.
-It fails closed on invalid eligible inputs; never edit the output manually.
+For manifests under `plugins/*`, set `enabled: false` on the entry in
+`scrapers` to add its ID to `disabledPluginIds` and remove it from `plugins`.
+For the single-plugin OscarTV manifest, set the field at the root.
+Set `enabled: true` to remove the ID from the disabled list. The plugin
+returns to `plugins` if it qualifies for automatic installation.
+
+`autoInstall: true` opts a plugin into automatic installation. The root
+OscarTV manifest retains its existing automatic eligibility. `autoInstall: false`
+alone leaves a plugin out of both lists, except for the root's eligibility
+rule. An explicit `enabled: false` applies regardless of `autoInstall`.
+
+The generator skips lab directories and validates manifests and scripts for
+both lists. IDs must be unique across both lists, ignoring case. Always
+regenerate the output with the official script.
 All URLs use the fixed official raw GitHub origin. Git text files must use LF
 in the repository; Windows checkout CRLF is normalized before hashing.
+
+The disabled list records availability. Plugin files, installed data, and
+user settings remain in place. Older clients ignore the new field and do
+not centrally disable previously installed plugins. Verify compatibility
+with the application before publishing the updated index.
 
 The workflow runs after pushes affecting plugin files or the generator, tests
 and regenerates the index, and pushes only the generated file. A competing

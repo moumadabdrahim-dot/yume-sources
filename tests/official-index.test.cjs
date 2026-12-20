@@ -22,12 +22,24 @@ function plugin(root, folder, opts = {}) {
   const scraper = { id:folder, name:folder, version:'1.0.0', filename:'source.js', apiVersion:2, autoInstall:true, capabilities:['home'], catalogs:[{id:'home',title:'Home',type:'movie',capabilities:['home']}], ...opts };
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ name:folder, version:'1.0.0', scrapers:[scraper] }));
 }
-const ids = root => JSON.parse(generate(root)).plugins.map(p => p.id);
+const index = root => JSON.parse(generate(root));
+const ids = root => index(root).plugins.map(p => p.id);
 
 test('current production manifests are discovered with matching hashes', () => {
   const root = path.resolve(__dirname, '..');
-  const list = JSON.parse(generate(root)).plugins;
-  for (const id of ['oscar','5tv','anime3rb','cimacloud','dramaworld','egywatch','kisskh']) assert.ok(list.some(e => e.id === id), id);
+  const { schemaVersion, plugins: list, disabledPluginIds } = index(root);
+  assert.equal(schemaVersion, 1);
+  const ids = ['5tv', 'anime3rb', 'cimacloud', 'dramaworld', 'egywatch', 'kisskh', 'oscar'];
+  const manifests = ids.map(id => {
+    const filename = id === 'oscar' ? 'manifest.json' : `plugins/${id}/manifest.json`;
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, filename), 'utf8'));
+    return id === 'oscar' ? manifest : manifest.scrapers[0];
+  });
+  assert.deepEqual(manifests.map(manifest => manifest.id), ids);
+  assert.deepEqual(disabledPluginIds, manifests.filter(manifest => manifest.enabled === false).map(manifest => manifest.id));
+  assert.deepEqual(list.map(entry => entry.id), manifests.filter(manifest =>
+    manifest.enabled !== false && (manifest.id === 'oscar' || manifest.autoInstall === true)
+  ).map(manifest => manifest.id));
   assert.ok(list.every(e => /^[a-f0-9]{64}$/.test(e.manifestSha256) && /^[a-f0-9]{64}$/.test(e.scriptSha256)));
 });
 test('new plugin is discovered and its removal removes it', t => {
@@ -37,8 +49,61 @@ test('new plugin is discovered and its removal removes it', t => {
   assert.deepEqual(ids(root), ['oscar']);
 });
 test('opted out and lab directories are excluded', t => {
-  const root = setup(t); plugin(root, 'optout', { autoInstall:false }); plugin(root, 'foo-lab-phase4');
+  const root = setup(t);
+  plugin(root, 'optout', { autoInstall: false });
+  plugin(root, 'foo-lab-phase4', { enabled: false });
   assert.deepEqual(ids(root), ['oscar']);
+  assert.deepEqual(index(root).disabledPluginIds, []);
+});
+test('explicit disable and re-enable preserve automatic installation policy', t => {
+  const root = setup(t);
+  plugin(root, 'active', { enabled: true });
+  plugin(root, 'first', { id: 'z-disabled', enabled: false });
+  plugin(root, 'second', { id: 'a-disabled', enabled: false, autoInstall: false });
+  assert.deepEqual(ids(root), ['active', 'oscar']);
+  assert.deepEqual(index(root).disabledPluginIds, ['a-disabled', 'z-disabled']);
+
+  plugin(root, 'first', { id: 'z-disabled', enabled: true });
+  plugin(root, 'second', { id: 'a-disabled', enabled: true, autoInstall: false });
+  assert.deepEqual(ids(root), ['active', 'oscar', 'z-disabled']);
+  assert.deepEqual(index(root).disabledPluginIds, []);
+});
+test('the root single-plugin manifest supports disable and re-enable', t => {
+  const root = setup(t);
+  const filename = path.join(root, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  fs.writeFileSync(filename, JSON.stringify({ ...manifest, enabled: false }));
+  assert.deepEqual(ids(root), []);
+  assert.deepEqual(index(root).disabledPluginIds, ['oscar']);
+
+  fs.writeFileSync(filename, JSON.stringify({ ...manifest, enabled: true }));
+  assert.deepEqual(ids(root), ['oscar']);
+  assert.deepEqual(index(root).disabledPluginIds, []);
+});
+test('invalid IDs and case-insensitive conflicts are rejected across both lists', t => {
+  const root = setup(t);
+  plugin(root, 'source', { id: '../invalid' });
+  assert.throws(() => generate(root), /Invalid or unsupported plugin/);
+  plugin(root, 'source', { id: '../invalid', enabled: false, autoInstall: false });
+  assert.throws(() => generate(root), /Invalid or unsupported plugin/);
+  plugin(root, 'source', { id: 'OSCAR', enabled: false });
+  assert.throws(() => generate(root), /Duplicate plugin id/);
+  plugin(root, 'source', { id: 'disabled', enabled: false });
+  plugin(root, 'other', { id: 'DISABLED', enabled: false, autoInstall: false });
+  assert.throws(() => generate(root), /Duplicate plugin id/);
+});
+test('disabled entries still require valid manifests and scripts', t => {
+  const root = setup(t);
+  const disabled = { enabled: false, autoInstall: false };
+  plugin(root, 'source', { ...disabled, catalogs: [] });
+  assert.throws(() => generate(root), /Invalid or unsupported plugin/);
+  plugin(root, 'source', { ...disabled, filename: '../outside.js' });
+  assert.throws(() => generate(root), /Unsafe path/);
+  plugin(root, 'source', { ...disabled, filename: 'missing.js' });
+  assert.throws(() => generate(root), /ENOENT/);
+  plugin(root, 'source', disabled);
+  fs.writeFileSync(path.join(root, 'plugins', 'source', 'source.js'), 'const = ;');
+  assert.throws(() => generate(root), SyntaxError);
 });
 test('duplicate IDs, unsafe paths, missing or malformed files fail generation', t => {
   const root = setup(t); plugin(root, 'a', { id:'oscar' });
@@ -49,11 +114,17 @@ test('duplicate IDs, unsafe paths, missing or malformed files fail generation', 
 });
 test('generation is deterministic and failure leaves existing index untouched', t => {
   const root = setup(t); plugin(root, 'valid');
+  plugin(root, 'disabled', { enabled: false });
   assert.equal(generate(root), generate(root));
   const script = path.resolve(__dirname, '../tools/generate-official-index.cjs');
+  const inputPaths = ['manifest.json', 'oscar.js', 'plugins/valid/manifest.json', 'plugins/valid/source.js',
+    'plugins/disabled/manifest.json', 'plugins/disabled/source.js'];
+  const inputBytes = () => inputPaths.map(relative => fs.readFileSync(path.join(root, relative)));
+  const inputsBefore = inputBytes();
   assert.equal(spawnSync(process.execPath, [script,root]).status, 0);
   const before = fs.readFileSync(path.join(root,'official-index.json'),'utf8');
   assert.equal(spawnSync(process.execPath, [script,root,'--check']).status, 0);
+  assert.deepEqual(inputBytes(), inputsBefore);
   plugin(root, 'broken', { filename:'missing.js' });
   assert.notEqual(spawnSync(process.execPath, [script,root]).status, 0);
   assert.equal(fs.readFileSync(path.join(root,'official-index.json'),'utf8'), before);

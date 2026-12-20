@@ -28,6 +28,7 @@ function readFile(root, relative) {
 
 function generate(root) {
   const entries = [];
+  const disabledPluginIds = [];
   const ids = new Set();
   function addManifest(manifestPath, single = false) {
     const bytes = readFile(root, manifestPath);
@@ -37,8 +38,9 @@ function generate(root) {
     const scrapers = single ? [manifest] : manifest.scrapers;
     if (!Array.isArray(scrapers) || scrapers.length !== 1) throw Error(`Expected one scraper: ${manifestPath}`);
     for (const s of scrapers) {
-      if (!single && s.autoInstall !== true) continue;
-      if (s.enabled === false) continue;
+      if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error(`Invalid scraper: ${manifestPath}`);
+      const disabled = s.enabled === false;
+      if (!disabled && !single && s.autoInstall !== true) continue;
       const api = s.apiVersion ?? manifest.apiVersion;
       const capabilities = s.capabilities ?? manifest.capabilities;
       const catalogs = s.catalogs ?? manifest.catalogs;
@@ -68,6 +70,10 @@ function generate(root) {
       const source = new TextDecoder('utf-8', { fatal: true }).decode(code);
       if (!source.trim() || source.includes('\0')) throw Error(`Invalid script: ${scriptPath}`);
       new vm.Script(source, { filename: scriptPath });
+      if (disabled) {
+        disabledPluginIds.push(s.id);
+        continue;
+      }
       entries.push({ id: s.id, name: s.name, version: s.version, apiVersion: api,
         autoInstall: true, manifestUrl: ORIGIN + manifestPath, manifestSha256: digest(bytes),
         scriptUrl: ORIGIN + scriptPath, scriptSha256: digest(code), capabilities });
@@ -81,7 +87,8 @@ function generate(root) {
     if (fs.existsSync(path.join(root, manifestPath))) addManifest(manifestPath);
   }
   entries.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  return JSON.stringify({ schemaVersion: 1, plugins: entries }, null, 2) + '\n';
+  disabledPluginIds.sort();
+  return JSON.stringify({ schemaVersion: 1, plugins: entries, disabledPluginIds }, null, 2) + '\n';
 }
 
 if (require.main === module) {

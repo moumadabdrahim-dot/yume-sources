@@ -12,7 +12,7 @@
       "version": "0.1.0-rc.9",
       "filename": "anime3rb.js",
       "supportedTypes": ["movie", "tv"],
-      "enabled": false,
+      "enabled": true,
       "autoInstall": true,
       "hasSettings": false,
       "contentLanguage": ["ar"],

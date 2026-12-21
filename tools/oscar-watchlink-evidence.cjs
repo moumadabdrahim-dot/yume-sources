@@ -4,9 +4,10 @@
 // Offline-only analyzer for a legitimately captured Oscar WatchLink response.
 // This utility never fetches URLs and never prints query strings or fragments.
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 function usage() {
-  console.error('Usage: node tools/oscar-watchlink-evidence.cjs <capture.json | ->');
+  console.error('Usage: node tools/oscar-watchlink-evidence.cjs <capture.json | -> [--sample file --verified-warning-sha256 hex]');
   console.error('Reads a saved capture or JSON from stdin. Performs no network requests.');
   process.exit(2);
 }
@@ -59,6 +60,52 @@ function embeddedUrl(deepLink) {
   return null;
 }
 
+// Mirror the plugin's selection order. A URL's presence does not establish
+// that its response is playable or that it contains the requested content.
+function selectedFieldFor(link) {
+  if (!link) return null;
+  const isHttp = value => /^https?:\/\/[^/?#\s]+(?:[/?#]|$)/i.test(String(value || '').trim());
+  const directMedia = value => isHttp(value) && /\.(mp4|m3u8|webm|mkv)$/i.test(String(value).split(/[?#]/)[0]);
+  const url = String(link.url || '').trim();
+  const deep = String(link.deep_link || '').trim();
+  const type = String(link.type || '').trim().toLowerCase();
+  if (type === 'direct' && isHttp(url)) return 'url';
+  if (/^tdmvideo:\/\//i.test(deep)) {
+    try {
+      if (isHttp(new URL(deep).searchParams.get('url'))) return 'deep_link.url';
+    } catch (_) {}
+  }
+  if (/^(embed|iframe|wrapper|external|web)$/.test(type) && isHttp(deep)) return 'deep_link-http';
+  if (type === 'direct' && directMedia(deep)) return 'deep_link-media';
+  if (isHttp(url)) return 'url';
+  if (isHttp(deep)) return 'deep_link-http-fallback';
+  return null;
+}
+
+// CloudStream's pinned loadLinks branch retries details when any URL contains
+// ".css" and resolves missing/CSS URLs through its V3 endpoint.
+function cloudStreamAction(link) {
+  const url = typeof link?.url === 'string' ? link.url : '';
+  return !url.trim() || url.includes('.css') ? 'v3-resolve-if-id-available' : 'emit-url';
+}
+
+// Only an exact fingerprint of an independently verified sample can identify
+// a warning. Container signatures and durations cannot establish content.
+function classifyMediaSample(bytes, verifiedWarningSha256 = []) {
+  if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 1048576) {
+    throw new Error('Media sample must contain 1 to 1048576 bytes.');
+  }
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  let container = 'unknown';
+  if (bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp') container = 'mp4';
+  else if (/^\uFEFF?\s*#EXTM3U(?:\s|$)/.test(bytes.toString('utf8'))) container = 'hls';
+  else if (/^\s*(?:<!doctype\s+html|<html\b)/i.test(bytes.toString('utf8'))) container = 'html';
+  const verified = verifiedWarningSha256.some(value => typeof value === 'string' &&
+    /^[a-f0-9]{64}$/i.test(value) && value.toLowerCase() === sha256);
+  return { container, bytes: bytes.length, sha256, contentStatus: verified ? 'FAIL' : 'NOT_TESTED',
+    reason: verified ? 'verified-warning-fingerprint' : 'content-identity-unverified' };
+}
+
 function findLinks(root) {
   const candidates = [
     root.watchLinks,
@@ -107,7 +154,7 @@ function tokenLink(entry) {
   if (typeof token === 'string') {
     try {
       const parsed = JSON.parse(token);
-      if (parsed && (parsed.version === 1 || parsed.version === 2 || parsed.version === 3) && parsed.link && typeof parsed.link === 'object') return parsed.link;
+      if (parsed && [1, 2, 3, 4].includes(parsed.version) && parsed.link && typeof parsed.link === 'object') return parsed.link;
     } catch (_) {}
   }
   if (entry.link && typeof entry.link === 'object') return entry.link;
@@ -151,6 +198,13 @@ function safeCandidate(link, watchLinks) {
     matchIndex = watchLinks.findIndex(item =>
       item && item.server_name === link.server_name && item.quality === link.quality &&
       item.type === link.type && sameUrl(item.url, link.url));
+  }
+  if (matchIndex < 0 && link.source_ordinal != null) {
+    const matches = watchLinks.map((item, index) => ({ item, index })).filter(({ item }) =>
+      item && String(item.server_name || '') === String(link.server_name || '') &&
+      String(item.type || '') === String(link.type || '') &&
+      String(item.quality || '') === String(link.quality || ''));
+    if (matches.length === 1) matchIndex = matches[0].index;
   }
   let selectedField = link.selected_field || null;
   if (!selectedField && matchIndex >= 0) {
@@ -198,8 +252,9 @@ function summarize(capture) {
         deepLink: deep ? { scheme: deep.scheme, hostname: deep.hostname, pathname: deep.pathname } : null,
         embeddedUrl: embedded ? { scheme: embedded.scheme, hostname: embedded.hostname, pathname: embedded.pathname } : null,
         durationMetadata: durationMetadata(link),
-        yumePlayableFromUrl: !!(url && url.http),
-        yumeSelectedField: embedded ? 'deep_link.url' : (url && url.http ? 'url' : null)
+        hasHttpUrl: !!(url && url.http),
+        yumeSelectedField: selectedFieldFor(link),
+        cloudStreamAction: cloudStreamAction(link)
       };
     })
   };
@@ -271,6 +326,14 @@ async function main() {
   const raw = inputPath === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(inputPath, 'utf8');
   const capture = JSON.parse(raw);
   const report = summarize(capture);
+  const args = process.argv.slice(3);
+  if (args.length) {
+    if (args.length !== 4 || args[0] !== '--sample' || args[2] !== '--verified-warning-sha256' ||
+        !/^[a-f0-9]{64}$/i.test(args[3])) usage();
+    const sampleInfo = fs.statSync(args[1]);
+    if (!sampleInfo.isFile() || sampleInfo.size > 1048576) throw new Error('Media sample exceeds the size limit.');
+    report.mediaSample = classifyMediaSample(fs.readFileSync(args[1]), [args[3]]);
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + '\n');
 }
 
@@ -281,4 +344,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { summarize, safeUrl };
+module.exports = { summarize, safeUrl, classifyMediaSample };

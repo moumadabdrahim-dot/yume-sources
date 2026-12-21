@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
-const { summarize: summarizeWatchLinks } = require('../tools/oscar-watchlink-evidence.cjs');
+const { summarize: summarizeWatchLinks, classifyMediaSample } = require('../tools/oscar-watchlink-evidence.cjs');
 const { selectTargetOption } = require('./live-smoke.cjs');
 
 const root = path.resolve(__dirname, '..');
@@ -28,13 +28,13 @@ const CryptoJS = {
     Utf8: { parse: value => wordArray(Buffer.from(String(value), 'utf8')),
       stringify: value => bytesOf(value).toString('utf8') },
     Hex: { stringify: value => bytesOf(value).toString('hex'), parse: value => wordArray(Buffer.from(String(value), 'hex')) },
-    Base64: { parse: value => wordArray(Buffer.from(String(value), 'base64')) }
+    Base64: { parse: value => wordArray(Buffer.from(String(value), 'base64')), stringify: value => bytesOf(value).toString('base64') }
   },
   lib: { WordArray: {
     create: (words, size) => wordArray(Buffer.isBuffer(words) ? words.subarray(0, size) : Array.from({ length: size }, (_, i) => (words[i >>> 2] >>> (24 - (i % 4) * 8)) & 255)),
     random: size => wordArray(Buffer.from(Array.from({ length: size }, (_, i) => i + 1)))
   } },
-  SHA256: value => wordArray(crypto.createHash('sha256').update(bytesOf(value)).digest()),
+  SHA256: value => wordArray(crypto.createHash('sha256').update(typeof value === 'string' ? value : bytesOf(value)).digest()),
   HmacSHA256: (message, key) => wordArray(crypto.createHmac('sha256', bytesOf(key)).update(Buffer.from(String(message))).digest()),
   mode: { GCM: 'AES-GCM' },
   pad: { NoPadding: 'NoPadding' },
@@ -53,6 +53,45 @@ const DOMAIN_CONFIG_URLS = new Set([
   'https://cdn.jsdelivr.net/gh/MBoshkash/ostv-config@main/domains.json'
 ]);
 const DEFAULT_TEST_DOMAIN_CONFIG = JSON.stringify({ default_domain: 'https://ostv-11-11.xyz/', backup_domains: [] });
+const testIdentity = {
+  packageName: 'example.yume.test', versionName: 'test', deviceId: 'synthetic-test-device',
+  signingSha256: 'a'.repeat(64), apkSha256: 'b'.repeat(64), supportsP256: false
+};
+const OSCAR_CLIENT_PACKAGE = 'com.drama.mp4';
+const OSCAR_CLIENT_ATTESTATION = '6e2fcda8631eb49ebcba4ca8ef4c597abe84654c7d3e8096db32bdd21ecf763f';
+const OSCAR_CLIENT_BEARER = '196886a6e022e0c8fa5f592e441f6cb6ecb166ef0ec997c490fc00b6f24f1351';
+const identityBridge = async operation => {
+  assert.equal(operation, 'OSCAR_IDENTITY');
+  return testIdentity;
+};
+function referenceIron(path, timestamp, nonce) {
+  const xor = (bytes, mask) => Buffer.from(bytes.map((byte, i) => byte ^ mask[i % mask.length]));
+  const first = xor(Buffer.from(OSCAR_CLIENT_ATTESTATION + '|' + OSCAR_CLIENT_PACKAGE), Buffer.from('OscarTV'));
+  const second = xor(Buffer.from(first).reverse(), Buffer.from('IronGuard'));
+  let key = second;
+  for (let i = 0; i < 3; i++) key = crypto.createHash('sha256').update(key).digest();
+  return crypto.createHmac('sha256', key).update([path, timestamp, nonce].join('|')).digest('hex');
+}
+
+test('ECDSA signatures retain canonical DER and convert WebCrypto output', () => {
+  const plugin = loadPlugin(async () => { throw new Error('unexpected network'); });
+  const der = Uint8Array.from([0x30, 62, 2, 29, ...Array(29).fill(1), 2, 29, ...Array(29).fill(2)]);
+  assert.deepEqual(plugin.__test.ecdsaDer(der), der);
+  const raw = Uint8Array.from([...Array(32).fill(0x80), ...Array(32).fill(1)]);
+  const converted = plugin.__test.ecdsaDer(raw);
+  assert.equal(converted[0], 0x30);
+  assert.equal(converted[3], 33);
+  assert.throws(() => plugin.__test.ecdsaDer(Uint8Array.of(0x30, 1, 0)), /invalid V3 ECDSA/);
+});
+
+test('invalid WatchLinks require provider resolution', () => {
+  const { __test: t } = loadPlugin(async () => { throw new Error('unexpected network'); });
+  for (const url of ['', 'not-a-url', 'javascript:invalid', 'https://media.example/index.CSS']) {
+    assert.equal(t.needsProviderResolve({ url }), true);
+  }
+  assert.equal(t.needsProviderResolve({ url: 'https://media.example/video.mp4' }), false);
+  assert.equal(t.hasUnusableWatchLinks({ data: { watch_links: [{ url: 'not-a-url' }] } }), true);
+});
 function loadPlugin(fetchImpl, options = {}) {
   const module = { exports: {} };
   const observedFetch = async (url, requestOptions = {}) => {
@@ -71,8 +110,15 @@ function loadPlugin(fetchImpl, options = {}) {
   };
   observedFetch.supportsNativeTimeout = options.nativeTimeoutSupport !== false;
   const context = { module, exports: module.exports, CryptoJS, __YUME_OSCAR_TESTING__: true, fetch: observedFetch,
+    crypto: options.crypto || crypto.webcrypto, btoa, atob,
     console, Date: options.Date || Date, URL, TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, isFinite,
     setTimeout: options.setTimeout || (callback => { callback(); return 0; }), encodeURIComponent, decodeURIComponent };
+  const bridge = options.nativeBridge === undefined ? identityBridge : options.nativeBridge;
+  if (bridge) {
+    context.__native_plugin_status = () => 'READY';
+    context.__native_plugin_request = async (operation, args) => JSON.stringify(
+      await bridge(operation, JSON.parse(args)));
+  }
   vm.runInNewContext(source, context, { filename: 'oscartv-v2.js' });
   return module.exports;
 }
@@ -92,14 +138,13 @@ function httpResponse({ status = 200, url, contentType = '', body = '', headers 
   };
 }
 
-test('v2 exports aggregate Home/catalog/details/streams and preserves the deterministic Iron signer', () => {
-  const plugin = loadPlugin(async () => { throw new Error('unexpected network'); });
-  const vector = JSON.parse(fs.readFileSync(path.join(root, 'tests/fixtures/iron-signer.json'), 'utf8'));
-  const [pathPart, timestamp, nonce] = vector.source.split('|');
+test('v2 exports aggregate Home/catalog/details/streams and signs with the app identity', async () => {
+  const plugin = loadPlugin(async () => { throw new Error('unexpected network'); }, { nativeBridge: identityBridge });
+  const pathPart = '/api/movies/', timestamp = '1234567890', nonce = '1234abcd';
   assert.equal(typeof plugin.getHome, 'function');
   assert.equal(typeof plugin.search, 'function');
   assert.equal(typeof plugin.getCatalog, 'function');
-  assert.equal(plugin.__test.sign(pathPart, timestamp, nonce), vector.expectedSignature);
+  assert.equal(await plugin.__test.sign(pathPart, timestamp, nonce), referenceIron(pathPart, timestamp, nonce));
 });
 
 test('the current original OscarTV AES-GCM domain feed decrypts and preserves ordered candidates', () => {
@@ -381,18 +426,18 @@ test('API signing never contacts or forwards request data to the former external
   await plugin.getCatalog({ catalogId: 'movies', type: 'movie', limit: 1 });
   assert.equal(events.length, 1);
   assert.equal(new URL(events[0].url).hostname, 'ostv-11-11.xyz');
-  assert.equal(events[0].options.headers.Authorization, undefined);
+  assert.equal(events[0].options.headers.Authorization, 'Bearer ' + OSCAR_CLIENT_BEARER);
   assert.equal(events[0].options.headers.Cookie, undefined);
   assert.equal(events[0].options.headers['Proxy-Authorization'], undefined);
   assert.equal(events[0].options.headers['X-Provider-Token'], undefined);
 });
 
 test('provider request signature covers the raw path and excludes query values', async () => {
-  const plugin = loadPlugin(async () => apiResponse([]));
-  const headers = plugin.__test.apiHeaders('https://ostv-11-11.xyz/api/movies/?search=private%20query');
-  const expected = plugin.__test.sign('/api/movies/', headers['X-Iron-Ts'], headers['X-Iron-Nonce']);
+  const plugin = loadPlugin(async () => apiResponse([]), { nativeBridge: identityBridge });
+  const headers = await plugin.__test.apiHeaders('https://ostv-11-11.xyz/api/movies/?search=private%20query');
+  const expected = await plugin.__test.sign('/api/movies/', headers['X-Iron-Ts'], headers['X-Iron-Nonce']);
   assert.equal(headers['X-Iron-Sig'], expected);
-  assert.deepEqual(Object.keys(headers).sort(), ['Accept', 'User-Agent', 'X-Iron-Nonce', 'X-Iron-Sig', 'X-Iron-Ts'].sort());
+  assert.deepEqual(Object.keys(headers).sort(), ['Accept', 'Authorization', 'User-Agent', 'X-Device-Id', 'X-Iron-Nonce', 'X-Iron-Sig', 'X-Iron-Ts'].sort());
 });
 
 test('Oscar API HTTP and JSON failures remain distinguishable', async () => {
@@ -1405,7 +1450,7 @@ test('TDM playback metadata rejects header controls and non-HTTP Referer values'
     deep_link: 'tdmvideo://play?url=https%3A%2F%2Fcdn.mediaoscar.com%2Fepisode.mp4&ua=Bad%0d%0aX-Evil%3A%20yes&cookies=session%3Dvalue%0d%0aX-Evil%3A%20yes&referer=javascript%3Aalert(1)'
   });
 
-  assert.equal(streams[0].headers['User-Agent'], 'TDMuaPlayer');
+  assert.equal(streams[0].headers['User-Agent'], 'TDMuaHLS990');
   assert.equal(streams[0].headers.Cookie, undefined);
   assert.equal(streams[0].headers.Referer, undefined);
 });
@@ -2080,4 +2125,289 @@ test('API client applies a bounded server Date offset to subsequent signatures',
   assert.equal(calls, 2);
   assert.ok(Math.abs(secondTimestamp - targetTime) <= 1);
   assert.ok(Math.abs(plugin.__test.clockOffset() - (targetTime - Math.floor(Date.now() / 1000))) <= 1);
+});
+
+for (const [action, args] of [
+  ['getCatalog', { catalogId: 'movies', type: 'movie' }],
+  ['search', { groupId: 'movies', query: 'Example' }],
+]) {
+  test(`${action} continues full pages when pagination metadata is missing`, async () => {
+    const requests = [];
+    const plugin = loadPlugin(async url => {
+      const page = new URL(url).searchParams.get('page');
+      requests.push(page);
+      return apiResponse(page === '1'
+        ? [{ id: 101, title: 'Example A' }, { id: 102 }]
+        : [{ id: 103, title: 'Example B' }]);
+    });
+    const first = await plugin[action]({ ...args, limit: 2 });
+    assert.equal(first.page.nextCursor, '2');
+    assert.equal(first.page.hasMore, true);
+    const last = await plugin[action]({ ...args, cursor: first.page.nextCursor, limit: 2 });
+    assert.equal(last.items[0].nativeId, 'movie:103');
+    assert.equal(last.page.hasMore, false);
+    assert.equal(last.page.nextCursor, null);
+    assert.deepEqual(requests, ['1', '2']);
+  });
+
+  test(`${action} honors an explicit final page even when full`, async () => {
+    const plugin = loadPlugin(async () => apiResponse(
+      [{ id: 101, title: 'Example' }], { total_pages: 1 },
+    ));
+    const page = await plugin[action]({ ...args, limit: 1 });
+    assert.equal(page.page.hasMore, false);
+    assert.equal(page.page.nextCursor, null);
+  });
+}
+
+test('playable MP4 fixtures of equal duration do not establish requested content', async () => {
+  const warning = fs.readFileSync(path.join(root, 'tests/fixtures/oscar-warning-test.mp4'));
+  const content = fs.readFileSync(path.join(root, 'tests/fixtures/oscar-content-test.mp4'));
+  const warningFingerprint = '2a7b5ed45d436322ea80c9d1b41d628495cb94395d78eb4523d25caf5905c602';
+
+  // Both locally generated clips have an MP4 container and the same duration.
+  function duration(bytes) {
+    function box(start, end, type) {
+      for (let pos = start; pos + 8 <= end;) {
+        const size = bytes.readUInt32BE(pos);
+        if (size < 8 || pos + size > end) break;
+        if (bytes.toString('ascii', pos + 4, pos + 8) === type) return [pos + 8, pos + size];
+        pos += size;
+      }
+      throw new Error('Missing MP4 box ' + type);
+    }
+    const [start, end] = box(0, bytes.length, 'moov');
+    const [mvhd] = box(start, end, 'mvhd');
+    assert.equal(bytes[mvhd], 0, 'fixture uses version 0 movie header');
+    return bytes.readUInt32BE(mvhd + 16) / bytes.readUInt32BE(mvhd + 12);
+  }
+  assert.equal(duration(warning), duration(content));
+  assert.ok(duration(warning) >= 60);
+  const warningEvidence = classifyMediaSample(warning, [warningFingerprint]);
+  const contentEvidence = classifyMediaSample(content, [warningFingerprint]);
+  assert.equal(warningEvidence.container, 'mp4');
+  assert.equal(warningEvidence.contentStatus, 'FAIL');
+  assert.equal(contentEvidence.container, 'mp4');
+  assert.equal(contentEvidence.contentStatus, 'NOT_TESTED');
+  assert.equal(classifyMediaSample(warning).contentStatus, 'NOT_TESTED');
+
+  const plugin = loadPlugin(async () => apiResponse({ id: 6001, watch_links: [{
+    id: 771, type: 'direct', url: 'https://media.example/test.mp4'
+  }] }));
+  const listing = await plugin.getStreams({ id: 'movie:6001', mode: 'options' });
+  const resolved = await plugin.resolveStreamOption({ id: 'movie:6001', token: listing.options[0].token });
+  assert.equal(resolved.streams[0].type, 'video');
+  assert.equal(resolved.streams[0].url, 'https://media.example/test.mp4');
+  // A returned stream is a candidate. The independently verified warning still fails.
+  assert.equal(warningEvidence.reason, 'verified-warning-fingerprint');
+});
+
+test('WatchLink evidence follows the actual direct URL selection before a TDM deep link', () => {
+  const report = summarizeWatchLinks({ watchLinks: [{
+    id: 771, type: 'direct', url: 'https://media.example/video.mp4?sig=PRIVATE',
+    deep_link: 'tdmvideo://play?url=https%3A%2F%2Fother.example%2Fvideo.mp4'
+  }] });
+  assert.equal(report.watchLinks[0].yumeSelectedField, 'url');
+  assert.equal(report.watchLinks[0].hasHttpUrl, true);
+  assert.equal(JSON.stringify(report).includes('PRIVATE'), false);
+});
+
+test('evidence distinguishes CloudStream V3 resolution from Yume URL selection', () => {
+  const report = summarizeWatchLinks({ watchLinks: [
+    { id: 1, type: 'direct', url: 'https://media.example/index.css' },
+    { id: 2, type: 'direct', url: '' },
+    { id: 3, type: 'direct', url: 'https://media.example/index.m3u8' }
+  ] });
+  assert.deepEqual(report.watchLinks.map(link => link.cloudStreamAction), [
+    'v3-resolve-if-id-available', 'v3-resolve-if-id-available', 'emit-url'
+  ]);
+  assert.deepEqual(report.watchLinks.map(link => link.yumeSelectedField), ['url', null, 'url']);
+});
+
+test('evidence maps descriptor tokens only when the WatchLink is unique', () => {
+  const link = { server_name: 'Mirror', type: 'direct', quality: '720p' };
+  const capture = {
+    watchLinks: [{ ...link, url: 'https://media.example/test.m3u8' }],
+    yumeListing: [{ title: 'Mirror', token: JSON.stringify({ version: 4, link: { ...link, source_ordinal: 0 } }) }],
+    selectedYumeOrdinal: 1
+  };
+  assert.equal(summarizeWatchLinks(capture).yumeSelection.matchedWatchLink.sourceIndex0, 0);
+  capture.watchLinks.push({ ...link, url: 'https://other.example/test.m3u8' });
+  assert.equal(summarizeWatchLinks(capture).yumeSelection.matchedWatchLink, null);
+});
+
+test('V3 registration, session reuse, signed requests, decryption and resolve run end to end', async () => {
+  const calls = [];
+  const secret = crypto.randomBytes(32);
+  const keyId = 'synthetic-test-key';
+  let publicKey;
+  let cachedSession = null;
+  const nativeCalls = [];
+  const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const nativeBridge = async (operation, args) => {
+    nativeCalls.push(operation);
+    if (operation === 'OSCAR_IDENTITY') return { ...testIdentity, supportsP256: true };
+    if (operation === 'OSCAR_SESSION_GET') return { session: cachedSession &&
+      cachedSession.origin === args.origin && cachedSession.localKeyId === args.localKeyId ? cachedSession : null };
+    if (operation === 'OSCAR_SESSION_PUT') { cachedSession = args; return {}; }
+    if (operation === 'OSCAR_SESSION_CLEAR') { cachedSession = null; return {}; }
+    if (operation === 'OSCAR_P256_KEY') return { keyId: 'a'.repeat(64),
+      publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }) };
+    assert.equal(operation, 'OSCAR_P256_SIGN');
+    assert.equal(args.keyId, 'a'.repeat(64));
+    return { signature: crypto.sign('sha256', Buffer.from(args.message), pair.privateKey).toString('base64') };
+  };
+  const deviceId = testIdentity.deviceId;
+  publicKey = pair.publicKey.export({ type: 'spki', format: 'pem' });
+  const hash = text => crypto.createHash('sha256').update(text).digest('hex');
+  const response = data => ({ ok: true, status: 200, json: async () => data });
+  const fetchMock = async (rawUrl, options) => {
+    const url = new URL(rawUrl);
+    calls.push(url.pathname);
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.headers['X-Device-Id'], deviceId);
+      if (url.pathname === '/api/auth/anonymous.php') {
+        assert.equal(options.headers.Authorization, 'Bearer ' + OSCAR_CLIENT_BEARER);
+        assert.deepEqual(JSON.parse(options.body), { device_id: deviceId, platform: 'phone', app_version: '1.1.7' });
+        return response({ data: { token: 'synthetic-anonymous-token' } });
+      }
+      if (url.pathname === '/api/v3/devices/challenge.php' || url.pathname === '/api/v3/devices/register.php') {
+        assert.equal(options.headers.Authorization, 'Bearer synthetic-anonymous-token');
+      }
+    if (url.pathname === '/api/v3/devices/challenge.php') {
+      assert.deepEqual(JSON.parse(options.body), { device_id: deviceId });
+      return response({ challenge: 'synthetic-challenge' });
+    }
+    if (url.pathname === '/api/v3/devices/register.php') {
+      const registration = JSON.parse(options.body);
+      assert.equal(registration.public_key, publicKey);
+      assert.equal(registration.challenge, 'synthetic-challenge');
+      assert.deepEqual(JSON.parse(registration.attest), {
+        file: OSCAR_CLIENT_ATTESTATION, raw: OSCAR_CLIENT_ATTESTATION, pm: OSCAR_CLIENT_ATTESTATION, hook: 0, acf: 'ok'
+      });
+      assert.equal(registration.device_id, deviceId);
+        return response({ key_id: keyId, device_secret: secret.toString('hex'), hot_token: 'synthetic-hot-token' });
+    }
+    if (url.pathname === '/api/movies/show.php') {
+      return response({ status: 'success', data: { id: 6001, watch_links: [
+        { id: 771, type: 'direct', url: 'https://media.example/index.css' }
+      ] } });
+    }
+    assert.ok(url.pathname.startsWith('/api/v3/'));
+    const headers = options.headers;
+      assert.equal(headers.Authorization, 'Bearer synthetic-anonymous-token');
+    const query = [...url.searchParams].map(([k, v]) => k + '=' + v).join('&');
+    const message = [options.method, url.pathname, hash(query), headers['X-V3-Ts'],
+      headers['X-V3-Nonce'], hash(options.body || '')].join('\n');
+    assert.equal(headers['X-Key-Id'], keyId);
+    assert.equal(crypto.verify('sha256', Buffer.from(message), publicKey,
+      Buffer.from(headers['X-Sig-V3'].slice('ecdsa='.length), 'base64')), true);
+    let payload;
+    if (url.pathname === '/api/v3/movies/show.php') {
+      payload = { status: 'success', data: { id: 6001, watch_links: [{ id: 771, type: 'direct', url: '' }] } };
+    } else {
+      assert.equal(url.pathname, '/api/v3/resolve.php');
+      assert.deepEqual(JSON.parse(options.body), { cid: 6001, k: 'watch', lid: 771, t: 'movie' });
+      payload = { status: 'success', data: { url: 'https://media.example/feature.mp4', quality: '720p' } };
+    }
+    const key = crypto.createHmac('sha256', secret)
+      .update(['oscar-resp-v1', keyId, headers['X-V3-Nonce'], headers['X-V3-Ts']].join('|')).digest();
+    const iv = crypto.randomBytes(12), aad = Buffer.from('synthetic-aad');
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(aad);
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final()]);
+    return response({ iv: iv.toString('base64'), aad: aad.toString('base64'),
+      ciphertext: ciphertext.toString('base64'), tag: cipher.getAuthTag().toString('base64') });
+  };
+  const plugin = loadPlugin(fetchMock, { nativeBridge });
+  const listed = await plugin.getStreams({ id: 'movie:6001', mode: 'options' });
+  assert.equal(listed.options.length, 1);
+  const result = await plugin.resolveStreamOption({ id: 'movie:6001', token: listed.options[0].token });
+  assert.equal(result.streams[0].url, 'https://media.example/feature.mp4');
+    assert.deepEqual(calls, ['/api/movies/show.php', '/api/auth/anonymous.php', '/api/v3/devices/challenge.php',
+    '/api/v3/devices/register.php', '/api/v3/movies/show.php', '/api/v3/movies/show.php', '/api/v3/resolve.php']);
+  const nextRuntime = loadPlugin(fetchMock, { nativeBridge });
+  await nextRuntime.__test.appGetV3('/api/movies/show.php', { id: 6001 });
+  assert.equal(calls.filter(path => path === '/api/v3/devices/register.php').length, 1);
+  assert.equal(nativeCalls.filter(op => op === 'OSCAR_SESSION_PUT').length, 1);
+  assert.equal(nativeCalls.filter(op => op === 'OSCAR_SESSION_GET').length, 2);
+  const otherHeaders = await nextRuntime.__test.apiHeaders('https://other.example/api/movies/');
+  assert.equal(otherHeaders.Authorization, undefined);
+});
+
+test('missing native identity permits public requests and reports a clear V3 failure', async () => {
+  let calls = 0;
+  const plugin = loadPlugin(async (_, options) => {
+    calls++;
+    assert.equal(options.headers['X-Iron-Sig'], undefined);
+    return { ok: false, status: 403 };
+  }, { nativeBridge: null });
+  await assert.rejects(plugin.getCatalog({ catalogId: 'movies', type: 'movie' }), /HTTP 403/);
+  await assert.rejects(plugin.getStreams({ id: 'series_episode:93051', mode: 'options' }), /HTTP 403/);
+  assert.equal(calls, 2);
+  await assert.rejects(plugin.__test.appGetV3('/api/movies/show.php', { id: 6001 }), /identity is unavailable/);
+  assert.equal(calls, 2);
+});
+
+test('tampered V3 ciphertext is rejected', async () => {
+  const plugin = loadPlugin(async () => { throw new Error('unexpected request'); });
+  const secret = crypto.randomBytes(32).toString('hex');
+  const envelope = { iv: Buffer.alloc(12).toString('base64'), tag: Buffer.alloc(16).toString('base64'),
+    ciphertext: Buffer.from('tampered').toString('base64'), aad: '' };
+  await assert.rejects(plugin.__test.decryptV3Response(envelope, '123', 'nonce', { keyId: 'test', secret }),
+    /authentication or decoding failed/);
+});
+
+test('a V3 denial clears the matching session without retrying registration', async () => {
+  const operations = [], requests = [];
+  const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const plugin = loadPlugin(async rawUrl => {
+    requests.push(new URL(rawUrl).pathname);
+    return { ok: false, status: 403 };
+  }, { nativeBridge: async (operation, args) => {
+    operations.push(operation);
+    if (operation === 'OSCAR_IDENTITY') return { ...testIdentity, supportsP256: true };
+    if (operation === 'OSCAR_P256_KEY') return { keyId: 'a'.repeat(64),
+      publicKeyPem: pair.publicKey.export({ type: 'spki', format: 'pem' }) };
+    if (operation === 'OSCAR_SESSION_GET') return { session: {
+      keyId: 'test-key', secret: 'b'.repeat(64), accessToken: 'test-token'
+    } };
+    if (operation === 'OSCAR_P256_SIGN') return {
+      signature: crypto.sign('sha256', Buffer.from(args.message), pair.privateKey).toString('base64')
+    };
+    if (operation === 'OSCAR_SESSION_CLEAR') return {};
+    throw new Error('unexpected operation');
+  } });
+  await assert.rejects(plugin.__test.appGetV3('/api/movies/show.php', { id: 6001 }), /HTTP 403/);
+  assert.deepEqual(requests, ['/api/v3/movies/show.php']);
+  assert.equal(operations.filter(op => op === 'OSCAR_SESSION_CLEAR').length, 1);
+  assert.equal(operations.includes('OSCAR_SESSION_PUT'), false);
+});
+
+test('a denied V1 request does not trigger a V3 authorization retry', async () => {
+  const operations = [];
+  const plugin = loadPlugin(async () => ({ ok: false, status: 403 }), { nativeBridge: async operation => {
+    operations.push(operation);
+    return identityBridge(operation);
+  } });
+  await assert.rejects(plugin.getStreams({ id: 'movie:6001', mode: 'options' }), /HTTP 403/);
+  assert.deepEqual(operations, ['OSCAR_IDENTITY']);
+});
+
+test('invalid challenge stops registration', async () => {
+  const calls = [];
+  const plugin = loadPlugin(async rawUrl => {
+    const path = new URL(rawUrl).pathname;
+    calls.push(path);
+    return { ok: true, status: 200, json: async () => path === '/api/auth/anonymous.php'
+      ? { data: { token: 'test-token' } } : {} };
+  }, { nativeBridge: async operation => {
+    if (operation === 'OSCAR_IDENTITY') return { ...testIdentity, supportsP256: true };
+    if (operation === 'OSCAR_P256_KEY') return { keyId: 'a'.repeat(64), publicKeyPem: 'test-pem' };
+    if (operation === 'OSCAR_SESSION_GET') return { session: null };
+    throw new Error('unexpected operation');
+  } });
+  await assert.rejects(plugin.__test.appGetV3('/api/movies/show.php', { id: 6001 }),
+    /invalid V3 registration challenge/);
+  assert.deepEqual(calls, ['/api/auth/anonymous.php', '/api/v3/devices/challenge.php']);
 });

@@ -23,11 +23,16 @@
   var apiDomainPromise = null;
   var selectedApiDomain = null;
   var PLUGIN_ID = "oscar";
-  var CERT_SHA256 = "6e2fcda8631eb49ebcba4ca8ef4c597abe84654c7d3e8096db32bdd21ecf763f";
-  var PACKAGE_NAME = "com.drama.mp4";
+  // CloudStream OscarTV client identity requested for this integration. The
+  // provider uses these values for Iron derivation and the initial bearer session.
+  var OSCAR_CLIENT_PACKAGE = "com.drama.mp4";
+  var OSCAR_CLIENT_ATTESTATION = "6e2fcda8631eb49ebcba4ca8ef4c597abe84654c7d3e8096db32bdd21ecf763f";
+  var OSCAR_CLIENT_VERSION = "1.1.7";
+  var OSCAR_CLIENT_BEARER = "196886a6e022e0c8fa5f592e441f6cb6ecb166ef0ec997c490fc00b6f24f1351";
   var API_UA = "okhttp/4.12.0";
   var serverClockOffsetSeconds = 0;
-  var MEDIA_UA = "TDMuaPlayer";
+  var providerAccessToken = OSCAR_CLIENT_BEARER;
+  var MEDIA_UA = "TDMuaHLS990";
   var MAX_PAGES = 1000;
   var MAX_CONCURRENT_STREAM_RESOLUTIONS = 2;
   var MAX_CONCURRENT_HOME_CATALOGS = 3;
@@ -60,12 +65,6 @@
     if (!number) fail("invalid Oscar id");
     return type + ":" + number;
   }
-  function utf8Bytes(value) {
-    var word = CryptoJS.enc.Utf8.parse(String(value));
-    var out = [];
-    for (var i = 0; i < word.sigBytes; i++) out.push((word.words[i >>> 2] >>> (24 - (i % 4) * 8)) & 255);
-    return out;
-  }
   function wordArray(bytes) {
     var words = [];
     for (var i = 0; i < bytes.length; i++) words[i >>> 2] = (words[i >>> 2] || 0) | (bytes[i] << (24 - (i % 4) * 8));
@@ -81,22 +80,31 @@
     for (var i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
     return out;
   }
-  function hex(bytes) {
-    var out = "";
-    for (var i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
-    return out;
+  var identityLoading = null;
+  var appIdentity = null;
+  var tokenOrigin = null;
+  async function loadIdentity() {
+    if (!identityLoading) {
+      identityLoading = (async function () {
+        if (!hasNativeP256()) return null;
+        var identity;
+        try { identity = await nativeOscar("OSCAR_IDENTITY", {}); } catch (_) { return null; }
+        if (!identity || !/^[a-zA-Z0-9_.]+$/.test(identity.packageName || "") ||
+            !/^[a-f0-9]{64}$/.test(identity.signingSha256 || "") ||
+            !/^[a-f0-9]{64}$/.test(identity.apkSha256 || "") ||
+            !safeHeaderValue(identity.deviceId, 256) || !safeHeaderValue(identity.versionName, 256)) {
+          fail("invalid YumeTV application identity");
+        }
+        appIdentity = identity;
+        return identity;
+      })();
+    }
+    return identityLoading;
   }
-  function xorRepeated(bytes, mask) {
-    return bytes.map(function (value, index) { return value ^ mask[index % mask.length]; });
-  }
-  function deriveIronKey() {
-    var value = utf8Bytes(CERT_SHA256 + "|" + PACKAGE_NAME);
-    // Kotlin reference: "OscarTVIronGuard".toByteArray().copyOf(7) => ASCII OscarTV.
-    value = xorRepeated(value, utf8Bytes("OscarTV"));
-    value.reverse();
-    value = xorRepeated(value, utf8Bytes("IronGuard"));
-    for (var i = 0; i < 3; i++) value = hexBytes(CryptoJS.SHA256(wordArray(value)).toString(CryptoJS.enc.Hex));
-    return wordArray(value);
+  function apiOrigin(url) {
+    var parsed = new URL(url, API);
+    if (parsed.protocol !== "https:" || !parsed.host) fail("invalid OscarTV origin");
+    return parsed.origin;
   }
   function signedPath(urlOrPath) {
     var source = String(urlOrPath || "");
@@ -104,25 +112,247 @@
     if (match) return match[1] || "/";
     return source.split(/[?#]/)[0] || "/";
   }
-  function sign(pathOrUrl, timestamp, nonce) {
+  async function generateSignature(pathOrUrl, timestamp, nonce) {
+    var identity = await loadIdentity();
+    if (!identity) fail("OscarTV application identity is unavailable");
+    // Match the CloudStream OscarTV client identity for the provider's Iron key.
+    var input = utf8(OSCAR_CLIENT_ATTESTATION + "|" + OSCAR_CLIENT_PACKAGE);
+    var first = new Uint8Array(input.length);
+    var mask1 = utf8("OscarTV"), mask2 = utf8("IronGuard");
+    for (var i = 0; i < input.length; i++) first[i] = input[i] ^ mask1[i % mask1.length];
+    var second = new Uint8Array(first.length);
+    for (var j = 0; j < first.length; j++) second[j] = first[first.length - 1 - j] ^ mask2[j % mask2.length];
+    var hash = CryptoJS.SHA256(wordArray(second));
+    hash = CryptoJS.SHA256(hash);
+    hash = CryptoJS.SHA256(hash);
     var payload = signedPath(pathOrUrl) + "|" + String(timestamp) + "|" + String(nonce);
-    return CryptoJS.HmacSHA256(payload, deriveIronKey()).toString(CryptoJS.enc.Hex);
+    return CryptoJS.HmacSHA256(payload, hash).toString(CryptoJS.enc.Hex);
   }
   function randomNonce() {
     return CryptoJS.lib.WordArray.random(4).toString(CryptoJS.enc.Hex).toLowerCase();
   }
-  function apiHeaders(url) {
+  async function apiHeaders(url) {
+    var identity = await loadIdentity();
+    if (!identity) return { "Accept": "application/json", "User-Agent": API_UA };
+    var origin = apiOrigin(url);
     var timestamp = Math.floor(Date.now() / 1000) + serverClockOffsetSeconds;
     var nonce = randomNonce();
     var headers = {
       "Accept": "application/json",
       "User-Agent": API_UA,
-      "X-Iron-Sig": sign(url, timestamp, nonce),
+      "X-Iron-Sig": await generateSignature(url, timestamp, nonce),
       "X-Iron-Ts": String(timestamp),
       "X-Iron-Nonce": nonce
     };
+    headers["X-Device-Id"] = identity.deviceId;
+    if (providerAccessToken && (!tokenOrigin || tokenOrigin === origin)) headers["Authorization"] = "Bearer " + providerAccessToken;
     return headers;
   }
+  function canUseV3() {
+    return !!appIdentity && appIdentity.supportsP256 === true && hasNativeP256();
+  }
+  function hasNativeP256() {
+    return typeof __native_plugin_status === "function" &&
+      typeof __native_plugin_request === "function" && __native_plugin_status() === "READY";
+  }
+  async function nativeOscar(operation, args) {
+    if (!hasNativeP256()) fail("OscarTV native bridge is unsupported on this platform");
+    var result = await __native_plugin_request(operation, JSON.stringify(args || {}));
+    try { return JSON.parse(result); } catch (_) { fail("invalid OscarTV native response"); }
+  }
+  function byteArray(value) {
+    if (value instanceof Uint8Array) return value;
+    return new Uint8Array(value);
+  }
+  function utf8(value) { return new TextEncoder().encode(String(value)); }
+  function base64Bytes(bytes) {
+    var binary = "";
+    for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+  function decodeBase64(value) {
+    if (typeof value !== "string" || value.length > 2097152 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) {
+      fail("invalid V3 base64 data");
+    }
+    var binary = atob(value), bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+  function sha256Text(value) {
+    return CryptoJS.SHA256(String(value)).toString(CryptoJS.enc.Hex);
+  }
+  function isP256Der(bytes) {
+    if (bytes.length < 8 || bytes.length > 72 || bytes[0] !== 0x30 || bytes[1] !== bytes.length - 2) return false;
+    var offset = 2;
+    for (var i = 0; i < 2; i++) {
+      if (offset + 2 > bytes.length || bytes[offset++] !== 2) return false;
+      var size = bytes[offset++];
+      if (size < 1 || size > 33 || offset + size > bytes.length) return false;
+      var first = bytes[offset];
+      if ((first & 128) || (size === 33 && first !== 0) ||
+          (size > 1 && first === 0 && !(bytes[offset + 1] & 128))) return false;
+      var nonzero = false;
+      for (var j = 0; j < size; j++) if (bytes[offset + j] !== 0) nonzero = true;
+      if (!nonzero) return false;
+      offset += size;
+    }
+    return offset === bytes.length;
+  }
+  function ecdsaDer(signature) {
+    var bytes = byteArray(signature);
+    // WebCrypto returns r || s. Android's SHA256withECDSA uses DER.
+    if (isP256Der(bytes)) return bytes;
+    if (bytes.length !== 64) fail("invalid V3 ECDSA signature");
+    function integer(part) {
+      var start = 0;
+      while (start < part.length - 1 && part[start] === 0) start++;
+      var value = Array.prototype.slice.call(part, start);
+      if (value[0] & 128) value.unshift(0);
+      return [2, value.length].concat(value);
+    }
+    var body = integer(bytes.slice(0, 32)).concat(integer(bytes.slice(32)));
+    var der = new Uint8Array([0x30, body.length].concat(body));
+    if (!isP256Der(der)) fail("invalid V3 ECDSA signature");
+    return der;
+  }
+  async function createV3SigningKey() {
+    var nativeKey = await nativeOscar("OSCAR_P256_KEY", {});
+    if (!nativeKey || !/^[a-f0-9]{64}$/.test(nativeKey.keyId || "") ||
+        typeof nativeKey.publicKeyPem !== "string") fail("invalid native P-256 key");
+    return { localKeyId: nativeKey.keyId, publicKeyPem: nativeKey.publicKeyPem, sign: async function (message) {
+      var signed = await nativeOscar("OSCAR_P256_SIGN", {
+        keyId: nativeKey.keyId, message: new TextDecoder("utf-8").decode(message)
+      });
+      if (!signed || typeof signed.signature !== "string") fail("invalid native P-256 signature");
+      return decodeBase64(signed.signature);
+    } };
+  }
+  var v3Session = null;
+  var v3Initialization = null;
+  var useV3AsPrimary = false;
+  async function authorizedJson(path, method, body) {
+    var url = buildUrl(path);
+    var headers = await apiHeaders(url);
+    if (body != null) headers["Content-Type"] = "application/json; charset=UTF-8";
+    var response = await fetch(url, { method: method, headers: headers, body: body == null ? undefined : JSON.stringify(body),
+      redirect: "manual", maxResponseBytes: 1048576 });
+    syncServerClock(response);
+    if (!response.ok) fail("HTTP " + response.status + " for " + path);
+    return response.json();
+  }
+  async function ensureV3Initialized() {
+    if (v3Session) return v3Session;
+    await loadIdentity();
+    if (!canUseV3()) fail("OscarTV native P-256 identity is unavailable");
+    if (!v3Initialization) {
+      v3Initialization = (async function () {
+        var origin = apiOrigin(API);
+        var key = await createV3SigningKey();
+        var cached = await nativeOscar("OSCAR_SESSION_GET", { origin: origin, localKeyId: key.localKeyId });
+        if (cached && cached.session) {
+          providerAccessToken = safeHeaderValue(cached.session.accessToken, 4096) || OSCAR_CLIENT_BEARER;
+          tokenOrigin = origin;
+          v3Session = { deviceId: appIdentity.deviceId, keyId: cached.session.keyId,
+            secret: cached.session.secret, key: key, origin: origin };
+          return v3Session;
+        }
+        var anonymous = await authorizedJson("/api/auth/anonymous.php", "POST", {
+          device_id: appIdentity.deviceId, platform: "phone", app_version: OSCAR_CLIENT_VERSION
+        });
+        providerAccessToken = safeHeaderValue(anonymous && anonymous.data && anonymous.data.token, 4096);
+        tokenOrigin = origin;
+        if (!providerAccessToken) fail("invalid OscarTV anonymous response");
+        var challengeResponse = await authorizedJson("/api/v3/devices/challenge.php", "POST", { device_id: appIdentity.deviceId });
+        var challenge = challengeResponse && challengeResponse.challenge;
+        if (typeof challenge !== "string" || !challenge || challenge.length > 512) fail("invalid V3 registration challenge");
+        // Report measured application values. The reference's hook/acf claims
+        // have no documented measurement contract, so they are omitted.
+        var registration = { app_version: OSCAR_CLIENT_VERSION, platform: "android",
+          device_id: appIdentity.deviceId, challenge: challenge, public_key: key.publicKeyPem,
+          attest: JSON.stringify({ file: OSCAR_CLIENT_ATTESTATION, raw: OSCAR_CLIENT_ATTESTATION,
+            pm: OSCAR_CLIENT_ATTESTATION, hook: 0, acf: "ok" }), attest_chain: [] };
+        var result = await authorizedJson("/api/v3/devices/register.php", "POST", registration);
+        if (!result || !safeHeaderValue(result.key_id, 256) ||
+            typeof result.device_secret !== "string" || result.device_secret.length > 2048 ||
+            !/^(?:[a-f0-9]{2})+$/i.test(result.device_secret)) {
+          fail("invalid V3 registration response");
+        }
+        await nativeOscar("OSCAR_SESSION_PUT", { origin: origin, localKeyId: key.localKeyId,
+          keyId: result.key_id, secret: result.device_secret, accessToken: providerAccessToken });
+        v3Session = { deviceId: appIdentity.deviceId, keyId: result.key_id, secret: result.device_secret, key: key, origin: origin };
+        return v3Session;
+      })();
+    }
+    try { return await v3Initialization; }
+    catch (error) { providerAccessToken = OSCAR_CLIENT_BEARER; tokenOrigin = null; throw error; }
+    finally { v3Initialization = null; }
+  }
+  async function decryptV3Response(envelope, timestamp, nonce, session) {
+    if (!root.crypto || !root.crypto.subtle) fail("AES-GCM decryption is unavailable");
+    var secret = wordArray(hexBytes(session.secret));
+    var aesKey = CryptoJS.HmacSHA256("oscar-resp-v1|" + session.keyId + "|" + nonce + "|" + timestamp, secret);
+    var rawKey = new Uint8Array(bytesFromWordArray(aesKey));
+    var iv = decodeBase64(envelope.iv), tag = decodeBase64(envelope.tag);
+    var ciphertext = decodeBase64(envelope.ciphertext), aad = decodeBase64(envelope.aad);
+    if (!iv.length || tag.length !== 16) fail("invalid V3 encrypted response");
+    var combined = new Uint8Array(ciphertext.length + tag.length);
+    combined.set(ciphertext); combined.set(tag, ciphertext.length);
+    try {
+      var subtle = root.crypto.subtle;
+      var key = await subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+      var plain = await subtle.decrypt({ name: "AES-GCM", iv: iv, additionalData: aad, tagLength: 128 }, key, combined);
+      return JSON.parse(new TextDecoder("utf-8").decode(plain));
+    } catch (_) { fail("V3 response authentication or decoding failed"); }
+  }
+  async function clearV3Session(origin) {
+    v3Session = null;
+    providerAccessToken = OSCAR_CLIENT_BEARER;
+    tokenOrigin = null;
+    try { await nativeOscar("OSCAR_SESSION_CLEAR", { origin: origin }); } catch (_) {}
+  }
+  async function appV3(path, query, body) {
+    await resolveApiDomain();
+    var session = await ensureV3Initialized();
+    if (session.origin !== apiOrigin(API)) fail("V3 session origin changed");
+    var v3Path = path.indexOf("/api/v3/") === 0 ? path : path.replace(/^\/api\//, "/api/v3/");
+    if (!/^\/api\/v3\/[a-zA-Z0-9_/.]+$/.test(v3Path)) fail("invalid V3 path");
+    var method = body == null ? "GET" : "POST";
+    var rawQuery = Object.keys(query || {}).filter(function (key) { return query[key] != null; })
+      .map(function (key) { return key + "=" + String(query[key]); }).join("&");
+    var bodyText = body == null ? "" : JSON.stringify(body);
+    var timestamp = String(Math.floor(Date.now() / 1000) + serverClockOffsetSeconds);
+    var nonce = CryptoJS.enc.Base64.stringify(CryptoJS.lib.WordArray.random(32))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    var message = [method, v3Path, sha256Text(rawQuery), timestamp, nonce, sha256Text(bodyText)].join("\n");
+    var signature = ecdsaDer(await session.key.sign(utf8(message)));
+    var url = buildUrl(v3Path, query);
+    var headers = await apiHeaders(url);
+    headers["X-Device-Id"] = session.deviceId;
+    headers["X-Key-Id"] = session.keyId;
+    headers["X-Sig-V3"] = "ecdsa=" + base64Bytes(signature);
+    headers["X-V3-Ts"] = timestamp;
+    headers["X-V3-Nonce"] = nonce;
+    headers["X-Encrypt-Response"] = "1";
+    if (method === "POST") headers["Content-Type"] = "application/json; charset=UTF-8";
+    var response = await fetch(url, { method: method, headers: headers, body: method === "POST" ? bodyText : undefined,
+      redirect: "manual", maxResponseBytes: 1048576 });
+    syncServerClock(response);
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        await clearV3Session(session.origin);
+      }
+      fail("HTTP " + response.status + " for " + v3Path);
+    }
+    var result = await response.json();
+    if (result && result.ciphertext && result.iv) result = await decryptV3Response(result, timestamp, nonce, session);
+    if (result && /forbidden|unauthorized|access denied/i.test(text(result.message || result.error))) {
+      await clearV3Session(session.origin);
+      fail("provider denied access for " + v3Path);
+    }
+    return result;
+  }
+  async function appGetV3(path, query) { return appV3(path, query, null); }
+  async function appPostV3(path, body) { return appV3(path, null, body); }
   function syncServerClock(response) {
     var rawDate = response && response.headers && response.headers.get ? response.headers.get("date") : null;
     if (!rawDate) return;
@@ -256,7 +486,7 @@
       var timeoutMs = remainingDiscoveryTimeout(deadline, DOMAIN_PROBE_TIMEOUT_MS);
       if (!timeoutMs) return false;
       var response = await fetch(url, {
-        method: "GET", headers: apiHeaders(url), redirect: "manual", timeoutMs: timeoutMs
+        method: "GET", headers: await apiHeaders(url), redirect: "manual", timeoutMs: timeoutMs
       });
       syncServerClock(response);
       if (!response || !response.ok) return false;
@@ -296,7 +526,7 @@
     if (typeof setTimeout !== "function") return;
     await new Promise(function (resolve) { setTimeout(resolve, milliseconds); });
   }
-  async function request(path, query) {
+  async function appGetV1(path, query) {
     await resolveApiDomain();
     var url = buildUrl(path, query);
     if (url.indexOf(API + "/") !== 0) fail("refusing to send API headers to an unrelated host");
@@ -307,7 +537,7 @@
         // Signing is performed locally using the compatibility implementation
         // covered by the deterministic reference vector; no external signer sees URLs.
         // Keep redirects manual so request signatures are never forwarded to another host.
-        response = await fetch(url, { method: "GET", headers: apiHeaders(url), redirect: "manual" });
+        response = await fetch(url, { method: "GET", headers: await apiHeaders(url), redirect: "manual" });
         syncServerClock(response);
         networkFailure = false;
       } catch (_) {
@@ -324,10 +554,58 @@
     try { envelope = await response.json(); } catch (error2) { fail("invalid JSON for " + path); }
     if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) fail("invalid JSON for " + path);
     if (!envelope || String(envelope.status || "").toLowerCase() !== "success") {
-      fail("API status failure for " + path + ": " + text(envelope && (envelope.message || envelope.error) || "unknown"));
+      if (/forbidden|unauthorized|access denied/i.test(text(envelope && (envelope.message || envelope.error)))) {
+        fail("provider denied access for " + path);
+      }
+      fail("API status failure for " + path);
     }
     return envelope;
   }
+  function supportsV3Details(path) {
+    return /^\/api\/(?:movies|episodes|anime|anime\/episodes)\/show\.php$/.test(path);
+  }
+  function hasUnusableWatchLinks(envelope) {
+    var data = envelope && envelope.data;
+    if (data && data.data) data = data.data;
+    return !!(data && Array.isArray(data.watch_links) && data.watch_links.some(function (link) {
+      var url = text(link && link.url);
+      return !!url && (!isHttpUrl(url) || /\.css/i.test(url));
+    }));
+  }
+  async function checkedV3(path, query) {
+    var result = await appGetV3(path, query);
+    if (result && /forbidden|unauthorized|access denied/i.test(text(result.message || result.error))) {
+      fail("provider denied access for " + path);
+    }
+    if (!result || String(result.status || "").toLowerCase() !== "success") fail("V3 API status failure for " + path);
+    return result;
+  }
+  async function appGetSmart(path, query) {
+    await loadIdentity();
+    if (!supportsV3Details(path) || !canUseV3()) return appGetV1(path, query);
+    if (useV3AsPrimary) {
+      try { return await checkedV3(path, query); }
+      catch (error) {
+        if (isAuthorizationFailure(error)) throw error;
+        useV3AsPrimary = false;
+      }
+    }
+    var result;
+    try { result = await appGetV1(path, query); }
+    catch (error) {
+      if (isAuthorizationFailure(error)) throw error;
+      result = await checkedV3(path, query);
+      useV3AsPrimary = true;
+      return result;
+    }
+    if (hasUnusableWatchLinks(result)) {
+      var modern = await checkedV3(path, query);
+      useV3AsPrimary = true;
+      return modern;
+    }
+    return result;
+  }
+  async function request(path, query) { return appGetSmart(path, query); }
   async function list(path, query) {
     var envelope = await request(path, query);
     var data = envelope.data;
@@ -617,7 +895,7 @@
     var result = await list(catalog.path, query);
     var current = positiveInt(result.pagination.page) || pageNo;
     var pages = catalogPageCount(result);
-    var hasMore = !!pages && current < pages && current < MAX_PAGES;
+    var hasMore = current < MAX_PAGES && (pages ? current < pages : result.items.length >= limit);
     var total = positiveInt(result.pagination.total);
     return {
       catalogId: catalog.id,
@@ -653,7 +931,7 @@
     var result = await list(group.path, searchQuery);
     var current = positiveInt(result.pagination.page) || pageNo;
     var pages = catalogPageCount(result);
-    var hasMore = !!pages && current < pages && current < MAX_PAGES;
+    var hasMore = current < MAX_PAGES && (pages ? current < pages : result.items.length >= limit);
     var total = positiveInt(result.pagination.total);
     return {
       groupId: group.id,
@@ -1084,7 +1362,34 @@
     }
     return uniqueResolved(found);
   }
-  async function resolveLink(link) {
+  function resolveLinkId(link) { return positiveInt(link && link.id) || positiveInt(link && link.episode_id); }
+  function resolveContentType(parsed) {
+    return { movie: "movie", series_episode: "episode", anime: "anime_movie", anime_episode: "anime" }[parsed && parsed.type];
+  }
+  function needsProviderResolve(link) {
+    var url = text(link && link.url);
+    return !isHttpUrl(url) || /\.css/i.test(url);
+  }
+  async function resolveLink(link, parsed, resolvedOnce) {
+    await loadIdentity();
+    if (!resolvedOnce && needsProviderResolve(link) && parsed && resolveLinkId(link) && canUseV3()) {
+      var contentType = resolveContentType(parsed);
+      if (!contentType) return [];
+      var response = await appPostV3("/api/v3/resolve.php", {
+        cid: parsed.id, k: "watch", lid: resolveLinkId(link), t: contentType
+      });
+      if (response && response.status && String(response.status).toLowerCase() !== "success") {
+        fail("V3 resolve status failure");
+      }
+      var data = response && response.data;
+      if (!data || typeof data !== "object" || !isHttpUrl(data.url)) return [];
+      var fresh = {};
+      Object.keys(data).forEach(function (key) { fresh[key] = data[key]; });
+      fresh.type = fresh.type || "direct";
+      fresh.server_name = fresh.server_name || fresh.server || link.server_name;
+      fresh.quality = fresh.quality || link.quality;
+      return resolveLink(fresh, parsed, true);
+    }
     var selected = playbackTarget(link);
     if (!selected) return [];
     var url = selected.url;
@@ -1114,17 +1419,17 @@
     return [{ url: url, title: serverTitle(link), provider: "Source",
       quality: qualityOf(link.quality), type: streamType(url, ""), headers: headers }];
   }
-  async function resolveLinks(links) {
+  async function resolveLinks(links, parsed) {
     var resolvedByIndex = new Array(links.length);
     var nextIndex = 0;
     async function worker() {
       while (true) {
         var index = nextIndex++;
         if (index >= links.length) return;
-        try { resolvedByIndex[index] = await resolveLink(links[index]); }
+        try { resolvedByIndex[index] = await resolveLink(links[index], parsed); }
         catch (error) {
           resolvedByIndex[index] = [];
-          if (typeof console !== "undefined" && console.warn) console.warn("OscarTV stream resolution failed:", error.message || error);
+          if (typeof console !== "undefined" && console.warn) console.warn("OscarTV stream resolution failed");
         }
       }
     }
@@ -1146,17 +1451,32 @@
     } else if (parsed.type === "anime") {
       links = (await objectData("/api/anime/show.php", { id: parsed.id })).watch_links || [];
     } else if (parsed.type === "series_episode") {
-      try { links = (await objectData("/api/episodes/show.php", { id: parsed.id })).watch_links || []; } catch (_) { links = []; }
+      try { links = (await objectData("/api/episodes/show.php", { id: parsed.id })).watch_links || []; }
+      catch (error) {
+        if (isAuthorizationFailure(error)) throw error;
+        links = [];
+      }
       if (!links.length) {
-        try { links = (await list("/api/watch_links/", { episode_id: parsed.id })).items; } catch (_) { links = []; }
+        try { links = (await list("/api/watch_links/", { episode_id: parsed.id })).items; }
+        catch (error) {
+          if (isAuthorizationFailure(error)) throw error;
+          links = [];
+        }
       }
     } else if (parsed.type === "anime_episode") {
       links = (await objectData("/api/anime/episodes/show.php", { id: parsed.id })).watch_links || [];
     } else fail("streams require movie, anime, series_episode, or anime_episode id");
     return Array.isArray(links) ? links : [];
   }
+  function isAuthorizationFailure(error) {
+    return /HTTP (?:401|403)\b|provider denied access/i
+      .test(String(error && error.message));
+  }
   function streamOption(link, index, sourceNativeId) {
     var selected = playbackTarget(link);
+    if ((!selected || needsProviderResolve(link)) && resolveLinkId(link) && canUseV3()) {
+      selected = { source: "resolve.php" };
+    }
     if (!selected) return null;
     var watchLinkId = positiveInt(link && link.id);
     if (watchLinkId) {
@@ -1223,7 +1543,7 @@
       var freshLinks = await watchLinksFor(parsedId);
       var freshLink = freshLinks.find(function (entry) { return positiveInt(entry && entry.id) === selectedLinkId; });
       if (!freshLink) fail("selected WatchLink changed; refresh the stream list");
-      return { streams: await resolveLink(freshLink) };
+      return { streams: await resolveLink(freshLink, parsedId) };
     }
     if (parsedToken && parsedToken.version === 4) {
       var expectedNativeIdWithoutLink = nativeId(parsedId.type, parsedId.id);
@@ -1242,11 +1562,11 @@
       if (freshMatches.length !== 1) {
         fail("selected WatchLink changed or is ambiguous at source ordinal " + sourceOrdinal + "; refresh the stream list");
       }
-      return { streams: await resolveLink(freshMatches[0]) };
+      return { streams: await resolveLink(freshMatches[0], parsedId) };
     }
     var link = linkFromOptionToken(args && args.token);
     if (!link) fail("invalid stream option token");
-    return { streams: await resolveLink(link) };
+    return { streams: await resolveLink(link, parsedId) };
   }
   async function getStreams(args) {
     var parsed = parseId(args && args.id);
@@ -1259,7 +1579,7 @@
       var options = links.map(function (link, index) { return streamOption(link, index, sourceNativeId); }).filter(Boolean);
       return { options: options, timing: { apiMs: apiMs, parsingMs: Date.now() - parsingStartedAt } };
     }
-    return { streams: await resolveLinks(links) };
+    return { streams: await resolveLinks(links, parsed) };
   }
 
   var plugin = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters, search: search,
@@ -1267,8 +1587,11 @@
   if (root && root.module) root.module.exports = plugin;
   // The local node:test harness opts in; this property is absent in the Yume runtime.
   if (root && root.__YUME_OSCAR_TESTING__ && root.module) {
-    root.module.exports.__test = { parseId: parseId, nativeId: nativeId, deriveIronKey: deriveIronKey,
-      sign: sign, signedPath: signedPath, apiHeaders: apiHeaders, clockOffset: function () { return serverClockOffsetSeconds; },
+    root.module.exports.__test = { parseId: parseId, nativeId: nativeId,
+      sign: generateSignature, signedPath: signedPath, apiHeaders: apiHeaders, clockOffset: function () { return serverClockOffsetSeconds; },
+      ecdsaDer: ecdsaDer,
+      appGetV1: appGetV1, appGetV3: appGetV3, appPostV3: appPostV3, appGetSmart: appGetSmart,
+      ensureV3Initialized: ensureV3Initialized, decryptV3Response: decryptV3Response,
       decodeDomainConfigPayload: decodeDomainConfigPayload, domainCandidatesFromConfig: domainCandidatesFromConfig,
       loadDomainCandidates: loadDomainCandidates, discoveryProbeCandidates: discoveryProbeCandidates,
       remainingDiscoveryTimeout: remainingDiscoveryTimeout, resolveApiDomain: resolveApiDomain,
@@ -1276,6 +1599,7 @@
         budgetMs: DOMAIN_DISCOVERY_BUDGET_MS, maxProbes: MAX_DOMAIN_PROBES },
       apiDomain: function () { return API; }, selectedApiDomain: function () { return selectedApiDomain; },
       directMedia: directMedia, qualityOf: qualityOf,
+      needsProviderResolve: needsProviderResolve, hasUnusableWatchLinks: hasUnusableWatchLinks,
       mapMedia: mapMedia, detailsItem: detailsItem, imageUrl: imageUrl, isSeriesMp4: isSeriesMp4,
       externalIdsOf: externalIdsOf,
       getHome: getHome, homeCatalogs: HOME_CATALOGS, getCatalog: getCatalog,

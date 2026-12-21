@@ -1071,8 +1071,20 @@
     var name = text(link && link.server_name);
     return name && !/oscar/i.test(name) ? name : "Server";
   }
+  // Match the useful part of Riyo/CS3's media-url filter.  This is deliberately
+  // limited to resources that are structurally not media; it must not reject a
+  // signed MP4 merely because the provider uses an unusual path or extension.
+  function isGarbageMediaUrl(rawUrl) {
+    var value = decodeHtmlAttribute(text(rawUrl));
+    if (!value || !isHttpUrl(value)) return true;
+    var pathname = value;
+    try { pathname = new URL(value).pathname || value; } catch (_) {}
+    if (/\/favicon(?:\/|$)/i.test(pathname)) return true;
+    return /\.(?:webmanifest|ico|png|jpe?g|webp|svg|css|js|html?|txt)$/i.test(pathname);
+  }
   function directMedia(url, contentType) {
     if (!isHttpUrl(url)) return false;
+    if (isGarbageMediaUrl(url)) return false;
     var value = String(url || "").split(/[?#]/)[0];
     var mime = String(contentType || "").toLowerCase();
     if (/text\/html|application\/xhtml\+xml/.test(mime)) return false;
@@ -1234,6 +1246,24 @@
     var status = Number(response.status || 0);
     return response.ok !== false && status >= 200 && status < 300;
   }
+  function providerGuardAllows(value) {
+    if (!value || typeof value !== "object") return true;
+    var guards = [value.tdm_guard, value.tamper_guard, value.guard];
+    for (var i = 0; i < guards.length; i++) {
+      var guard = guards[i];
+      if (guard == null) continue;
+      if (typeof guard !== "object") return false;
+      var action = text(guard.action).toLowerCase();
+      var state = text(guard.state).toLowerCase();
+      // A guard object is an authorization envelope.  Fail closed unless the
+      // provider explicitly says both the action and state are allowed.
+      var actionAllowed = !action || /^(allow|allowed|ok|pass|passed|success)$/i.test(action);
+      var stateAllowed = !state || /^(allow|allowed|ok|pass|passed|success|ready)$/i.test(state);
+      if (!actionAllowed || !stateAllowed) return false;
+      if (action === "" && state === "") return false;
+    }
+    return true;
+  }
   function uniqueResolved(entries) {
     var seen = {};
     return entries.filter(function (entry) {
@@ -1281,6 +1311,11 @@
   }
   async function resolveWrapper(url, headers, depth, visited, allowHlsPlaylistSignature) {
     if (!isHttpUrl(url)) return [];
+    // Oscar has a documented-in-code edge case where a WatchLink declared as
+    // direct is served from a .css URL but its body is an HLS playlist. Keep
+    // that narrow exception; all other CSS/HTML/assets remain garbage.
+    var cssPlaylistCandidate = allowHlsPlaylistSignature && depth === 0 && /\.css(?:$|[?#])/i.test(url);
+    if (isGarbageMediaUrl(url) && !cssPlaylistCandidate) return [];
     if (depth > 4) return [];
     visited = visited || {};
     if (visited[url]) return [];
@@ -1372,6 +1407,7 @@
   }
   async function resolveLink(link, parsed, resolvedOnce) {
     await loadIdentity();
+    if (!providerGuardAllows(link)) return [];
     if (!resolvedOnce && needsProviderResolve(link) && parsed && resolveLinkId(link) && canUseV3()) {
       var contentType = resolveContentType(parsed);
       if (!contentType) return [];
@@ -1382,9 +1418,16 @@
         fail("V3 resolve status failure");
       }
       var data = response && response.data;
-      if (!data || typeof data !== "object" || !isHttpUrl(data.url)) return [];
+      if (!data || typeof data !== "object" || !providerGuardAllows(data)) return [];
+      var resolvedUrl = isHttpUrl(data.url) ? data.url : (isHttpUrl(data.deep_link) ? data.deep_link : null);
+      var resolvedCssPlaylist = text(data.type).toLowerCase() === "direct" && /\.css(?:$|[?#])/i.test(resolvedUrl || "");
+      if (!resolvedUrl || (isGarbageMediaUrl(resolvedUrl) && !resolvedCssPlaylist)) return [];
       var fresh = {};
       Object.keys(data).forEach(function (key) { fresh[key] = data[key]; });
+      // Keep the provider's deep link for playback metadata, but normalize the
+      // actual candidate to the same URL selection used by Riyo's extractor
+      // pipeline.  V3 deep links are accepted only after the guard check above.
+      fresh.url = resolvedUrl;
       fresh.type = fresh.type || "direct";
       fresh.server_name = fresh.server_name || fresh.server || link.server_name;
       fresh.quality = fresh.quality || link.quality;
@@ -1598,7 +1641,8 @@
       discoveryPolicy: { configTimeoutMs: DOMAIN_CONFIG_TIMEOUT_MS, probeTimeoutMs: DOMAIN_PROBE_TIMEOUT_MS,
         budgetMs: DOMAIN_DISCOVERY_BUDGET_MS, maxProbes: MAX_DOMAIN_PROBES },
       apiDomain: function () { return API; }, selectedApiDomain: function () { return selectedApiDomain; },
-      directMedia: directMedia, qualityOf: qualityOf,
+      directMedia: directMedia, isGarbageMediaUrl: isGarbageMediaUrl, providerGuardAllows: providerGuardAllows,
+      qualityOf: qualityOf,
       needsProviderResolve: needsProviderResolve, hasUnusableWatchLinks: hasUnusableWatchLinks,
       mapMedia: mapMedia, detailsItem: detailsItem, imageUrl: imageUrl, isSeriesMp4: isSeriesMp4,
       externalIdsOf: externalIdsOf,

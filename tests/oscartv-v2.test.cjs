@@ -1036,6 +1036,37 @@ test('HTML content type overrides a misleading direct declaration', () => {
   assert.equal(h.directMedia('https://cdn.test/media', 'application/vnd.apple.mpegurl', ''), true);
 });
 
+test('Riyo-style garbage URL filtering rejects non-media assets without rejecting opaque media paths', () => {
+  const h = loadPlugin(async () => { throw new Error('classification must not fetch'); }).__test;
+  for (const url of [
+    'https://cdn.test/favicon/icon.png',
+    'https://cdn.test/assets/player.js',
+    'https://cdn.test/page.html',
+    'https://cdn.test/manifest.webmanifest',
+    'https://cdn.test/subtitles.txt'
+  ]) assert.equal(h.isGarbageMediaUrl(url), true, url);
+  assert.equal(h.isGarbageMediaUrl('https://cdn.test/stream?id=opaque'), false);
+  assert.equal(h.directMedia('https://cdn.test/stream?id=opaque', 'video/mp4'), true);
+});
+
+test('Oscar V3 guard envelopes fail closed unless the provider explicitly allows playback', () => {
+  const h = loadPlugin(async () => { throw new Error('guard classification must not fetch'); }).__test;
+  assert.equal(h.providerGuardAllows({}), true);
+  assert.equal(h.providerGuardAllows({ tamper_guard: { action: 'allow', state: 'ready' } }), true);
+  assert.equal(h.providerGuardAllows({ tdm_guard: { action: 'block', state: 'blocked' } }), false);
+  assert.equal(h.providerGuardAllows({ tamper_guard: { action: 'notice_video', state: 'active' } }), false);
+  assert.equal(h.providerGuardAllows({ tamper_guard: { title: 'Integrity warning' } }), false);
+});
+
+test('guarded WatchLinks are discarded before a valid-looking MP4 reaches the player', async () => {
+  const plugin = loadPlugin(async () => { throw new Error('guarded links must not fetch'); });
+  const streams = await plugin.__test.resolveLink({
+    id: 771, type: 'direct', url: 'https://cdn.test/video.mp4',
+    tamper_guard: { action: 'notice_video', state: 'active' }
+  }, { type: 'movie', id: 6001 });
+  assert.equal(streams.length, 0);
+});
+
 test('wrapper parsing resolves a relative iframe and preserves media headers', async () => {
   const requests = [];
   const plugin = loadPlugin(async (url, options) => {

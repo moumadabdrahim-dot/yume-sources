@@ -112,7 +112,7 @@
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/manifest.json",
       "manifestSha256": "0fc1f3f6891d32c7bdba1859f26dec5dc476b6b283ebf8faa76af79368555bc4",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/oscartv-v2.js",
-      "scriptSha256": "8567ed38a7d7859f554b2f75389c917e1f96c88170c62d2aad84ea143176ac14",
+      "scriptSha256": "a5e917a028683f3b3c5f11d87f95c40d42a4ada17b0160d39f717e851e6b848a",
       "capabilities": [
         "home",
         "search",

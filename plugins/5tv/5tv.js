@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.1";
+  var PLUGIN_VERSION = "0.2.2";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
@@ -54,6 +54,11 @@
     return match ? decodeEntities(match[2]) : "";
   }
   function firstMatch(html, pattern) { var match = pattern.exec(html || ""); return match ? decodeEntities(match[1]) : ""; }
+  function firstClassText(html, className) {
+    var escaped = String(className || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    var pattern = new RegExp("<(?:bdi|span|em|strong)\\b[^>]*class=[\\\"'][^\\\"']*\\b" + escaped + "\\b[^\\\"']*[\\\"'][^>]*>([\\s\\S]*?)<\\/(?:bdi|span|em|strong)>", "i");
+    return firstMatch(html, pattern);
+  }
   function allBlocks(html, tag, className) {
     var pattern = new RegExp("<" + tag + "\\b[^>]*class=[\\\"'][^\\\"']*\\b" + className + "\\b[^\\\"']*[\\\"'][^>]*>[\\s\\S]*?<\\/" + tag + ">", "gi");
     return (html || "").match(pattern) || [];
@@ -282,8 +287,9 @@
     var img = firstMatchRaw(block, /<img\b[^>]*>/i);
     var year = positiveInt(firstMatch(block, /(?:ftv-poster-badge--year|ftv-tax-card__year)[^>]*>([\s\S]*?)<\/span>/i));
     var originalTitle = bounded(title, 180);
-    title = bounded(cleanTitleForTmdb(originalTitle, type, year), 180) || originalTitle;
-    var searchTitle = searchTitleForTmdb(originalTitle, type, year, title);
+    var workSubtitle = bounded(firstClassText(block, "work-subtitle"), 180);
+    title = workSubtitle || bounded(cleanTitleForTmdb(originalTitle, type, year), 180) || originalTitle;
+    var searchTitle = workSubtitle || searchTitleForTmdb(originalTitle, type, year, title);
     var item = { pluginId: PLUGIN_ID, nativeId: idFor(type === "movie" ? "m" : "s", parts.slug), type: type, title: title, poster: imageUrl(attr(img, "src")), year: year || undefined };
     if (searchTitle) item.searchTitle = searchTitle;
     return item;
@@ -444,15 +450,16 @@
   function heroBlock(html) { var start = (html || "").search(/<section\b[^>]*class=["'][^"']*\bftv-content-hero\b/i); if (start < 0) return ""; var end = html.indexOf("</section>", start); return html.slice(start, end < 0 ? html.length : end + 10); }
   function parseDetailsPage(html, nativeId, type) {
     var hero = heroBlock(html); if (!hero) fail("5TV_DETAILS_SCHEMA_CHANGED");
-    var title = firstMatch(hero, /ftv-content-hero__title[^>]*>([\s\S]*?)<\//i); if (!title) fail("5TV_DETAILS_TITLE_MISSING");
+    var title = firstMatch(hero, /<h1\b[^>]*class=["'][^"']*\bftv-content-hero__title\b[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i); if (!title) fail("5TV_DETAILS_TITLE_MISSING");
     var posterTag = firstMatchRaw(hero, /<img\b[^>]*>/i), styleTag = firstMatchRaw(hero, /<section\b[^>]*>/i);
     var backdrop = firstMatch(styleTag, /--ftv-backdrop\s*:\s*url\s*\(\s*['"]?([^'"\)]+)['"]?\s*\)/i);
     var genres = [], genreRe = /ftv-content-chip--genre[^>]*>([\s\S]*?)<\/a>/gi, gm; while ((gm = genreRe.exec(hero))) genres.push(decodeEntities(gm[1]));
     var runtimeText = firstMatch(hero, /(?:المدة|الوقت|مدة العرض)[^0-9٠-٩۰-۹]{0,30}([0-9٠-٩۰-۹]{1,4})/i);
     var originalTitle = bounded(title, 300);
+    var workSubtitle = bounded(firstClassText(hero, "work-subtitle"), 180);
     var year = positiveInt(firstMatch(hero, /ftv-content-hero__year[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i)) || undefined;
-    title = bounded(cleanTitleForTmdb(originalTitle, type, year), 300) || originalTitle;
-    var searchTitle = searchTitleForTmdb(originalTitle, type, year, title);
+    title = workSubtitle || bounded(cleanTitleForTmdb(originalTitle, type, year), 300) || originalTitle;
+    var searchTitle = workSubtitle || searchTitleForTmdb(originalTitle, type, year, title);
     var details = { pluginId: PLUGIN_ID, nativeId: nativeId, type: type, title: title, poster: imageUrl(attr(posterTag, "src")), backdrop: imageUrl(backdrop), description: bounded(firstMatch(hero, /ftv-content-hero__description[^>]*>([\s\S]*?)<\/div>/i), 10000) || undefined, year: year, genres: dedupe(genres.filter(Boolean), function (v) { return v; }).slice(0, 30), runtime: positiveInt(runtimeText) || undefined, hasParentStreams: type === "movie", episodes: [] };
     if (searchTitle) details.searchTitle = searchTitle;
     return details;

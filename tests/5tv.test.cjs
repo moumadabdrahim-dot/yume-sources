@@ -72,9 +72,9 @@ function loadPlugin(routes = {}, extra = {}) {
 test('manifest declares the stable API v2 release with stable catalogs', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.version, '0.2.1');
-  assert.equal(manifest.scrapers[0].version, '0.2.1');
-  assert.match(script, /var PLUGIN_VERSION = "0\.2\.1";/);
+  assert.equal(manifest.version, '0.2.2');
+  assert.equal(manifest.scrapers[0].version, '0.2.2');
+  assert.match(script, /var PLUGIN_VERSION = "0\.2\.2";/);
   assert.equal(manifest.scrapers.length, 1);
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');
@@ -163,6 +163,45 @@ test('the same title cleanup feeds display and TMDB matching for poster cards an
   assert.equal(details.item.title, 'Home Alone');
   assert.equal(details.item.searchTitle, 'Home Alone');
   assert.equal(details.item.year, 2022);
+});
+
+test('real 5TV bdi work-subtitle supplies the English display and TMDB search title for cards and details', async () => {
+  const cardHtml = `
+    <article class="ftv-home-poster-card">
+      <a class="ftv-home-poster-card__title" href="https://5tv.rest/series/tantara/"><bdi>ثمن الأضواء</bdi><bdi class="work-subtitle">TANTARA</bdi></a>
+      <img src="https://5tv.rest/tantara.jpg" alt="ثمن الأضواء">
+    </article>`;
+  const detailHtml = `
+    <section class="ftv-content-hero">
+      <h1 class="ftv-content-hero__title">
+        <bdi>ثمن الأضواء</bdi>
+        <bdi class="work-subtitle">TANTARA</bdi>
+      </h1>
+      <img src="https://5tv.rest/tantara.jpg">
+    </section>`;
+  const { plugin } = loadPlugin({ 'https://5tv.rest/series/tantara/': detailHtml });
+
+  const card = plugin.__test.posterCard(cardHtml, 'series');
+  assert.equal(card.nativeId, '5tv:series:tantara');
+  assert.equal(card.title, 'TANTARA');
+  assert.equal(card.searchTitle, 'TANTARA');
+
+  const details = await plugin.getDetails({ id: '5tv:series:tantara' });
+  assert.equal(details.item.nativeId, '5tv:series:tantara');
+  assert.equal(details.item.title, 'TANTARA');
+  assert.equal(details.item.searchTitle, 'TANTARA');
+});
+
+test('Arabic-only real 5TV details keep the Arabic display title and omit searchTitle', async () => {
+  const detailHtml = `
+    <section class="ftv-content-hero">
+      <h1 class="ftv-content-hero__title"><bdi>ثمن الأضواء</bdi></h1>
+      <img src="https://5tv.rest/tantara.jpg">
+    </section>`;
+  const { plugin } = loadPlugin({ 'https://5tv.rest/series/tantara/': detailHtml });
+  const details = await plugin.getDetails({ id: '5tv:series:tantara' });
+  assert.equal(details.item.title, 'ثمن الأضواء');
+  assert.equal(details.item.searchTitle, undefined);
 });
 
 test('clean display titles and TMDB titles stay consistent across Home, Catalog, Search, and Details', async () => {

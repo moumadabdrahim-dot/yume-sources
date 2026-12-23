@@ -72,9 +72,9 @@ function loadPlugin(routes = {}, extra = {}) {
 test('manifest declares the stable API v2 release with stable catalogs', () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.apiVersion, 2);
-  assert.equal(manifest.version, '0.2.2');
-  assert.equal(manifest.scrapers[0].version, '0.2.2');
-  assert.match(script, /var PLUGIN_VERSION = "0\.2\.2";/);
+  assert.equal(manifest.version, '0.2.3');
+  assert.equal(manifest.scrapers[0].version, '0.2.3');
+  assert.match(script, /var PLUGIN_VERSION = "0\.2\.3";/);
   assert.equal(manifest.scrapers.length, 1);
   const source = manifest.scrapers[0];
   assert.equal(source.id, '5tv');
@@ -202,6 +202,29 @@ test('Arabic-only real 5TV details keep the Arabic display title and omit search
   const details = await plugin.getDetails({ id: '5tv:series:tantara' });
   assert.equal(details.item.title, 'ثمن الأضواء');
   assert.equal(details.item.searchTitle, undefined);
+});
+
+test('real 5TV hero markup keeps the year and fallback artwork used by the page', async () => {
+  const detailHtml = `
+    <section class="ftv-content-hero work-cover">
+      <div class="work-art">
+        <img data-work-gallery="{}"
+          data-fallback="https://5tv.rest/wp-content/uploads/tantara.jpg"
+          alt="ثمن الأضواء Tantara">
+      </div>
+      <h1 class="ftv-content-hero__title">
+        <bdi>ثمن الأضواء</bdi><bdi class="work-subtitle">Tantara</bdi>
+      </h1>
+      <div class="work-facts work-year-status">
+        <span aria-label="السنة"><svg></svg><a href="/year/2026/">2026</a></span>
+      </div>
+    </section>`;
+  const { plugin } = loadPlugin({ 'https://5tv.rest/series/tantara/': detailHtml });
+  const details = await plugin.getDetails({ id: '5tv:series:tantara' });
+  assert.equal(details.item.title, 'Tantara');
+  assert.equal(details.item.searchTitle, 'Tantara');
+  assert.equal(details.item.year, 2026);
+  assert.equal(details.item.poster, 'https://5tv.rest/wp-content/uploads/tantara.jpg');
 });
 
 test('clean display titles and TMDB titles stay consistent across Home, Catalog, Search, and Details', async () => {

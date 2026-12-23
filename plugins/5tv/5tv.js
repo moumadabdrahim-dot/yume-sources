@@ -2,7 +2,7 @@
   "use strict";
 
   var PLUGIN_ID = "5tv";
-  var PLUGIN_VERSION = "0.2.2";
+  var PLUGIN_VERSION = "0.2.3";
   var BASE = "https://5tv.rest";
   var USER_AGENT = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   var TIMEOUT_MS = 15000;
@@ -87,6 +87,15 @@
     return v && hostFromUrl(v) === "5tv.rest" ? v : "";
   }
   function imageUrl(value) { return absoluteUrl(value) || undefined; }
+  function imageFromTag(tag) {
+    var raw = String(tag || "");
+    var attributes = ["src", "data-fallback", "data-src", "data-lazy-src", "data-original", "data-image"];
+    for (var i = 0; i < attributes.length; i++) {
+      var value = imageUrl(attr(raw, attributes[i]));
+      if (value) return value;
+    }
+    return undefined;
+  }
   function normalizeDigits(value) {
     return String(value || "").replace(/[٠-٩۰-۹]/g, function (d) { var code = d.charCodeAt(0); return String(code >= 1776 ? code - 1776 : code - 1632); });
   }
@@ -290,7 +299,7 @@
     var workSubtitle = bounded(firstClassText(block, "work-subtitle"), 180);
     title = workSubtitle || bounded(cleanTitleForTmdb(originalTitle, type, year), 180) || originalTitle;
     var searchTitle = workSubtitle || searchTitleForTmdb(originalTitle, type, year, title);
-    var item = { pluginId: PLUGIN_ID, nativeId: idFor(type === "movie" ? "m" : "s", parts.slug), type: type, title: title, poster: imageUrl(attr(img, "src")), year: year || undefined };
+    var item = { pluginId: PLUGIN_ID, nativeId: idFor(type === "movie" ? "m" : "s", parts.slug), type: type, title: title, poster: imageFromTag(img), year: year || undefined };
     if (searchTitle) item.searchTitle = searchTitle;
     return item;
   }
@@ -457,10 +466,12 @@
     var runtimeText = firstMatch(hero, /(?:المدة|الوقت|مدة العرض)[^0-9٠-٩۰-۹]{0,30}([0-9٠-٩۰-۹]{1,4})/i);
     var originalTitle = bounded(title, 300);
     var workSubtitle = bounded(firstClassText(hero, "work-subtitle"), 180);
-    var year = positiveInt(firstMatch(hero, /ftv-content-hero__year[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i)) || undefined;
+    var yearBlock = firstMatch(hero, /<span\b[^>]*aria-label=["']السنة["'][^>]*>([\s\S]*?)<\/span>/i) ||
+      firstMatch(hero, /ftv-content-hero__year[\s\S]*?<a\b[^>]*>([\s\S]*?)<\/a>/i);
+    var year = positiveInt(firstMatch(yearBlock, /([0-9٠-٩۰-۹]{4})/)) || undefined;
     title = workSubtitle || bounded(cleanTitleForTmdb(originalTitle, type, year), 300) || originalTitle;
     var searchTitle = workSubtitle || searchTitleForTmdb(originalTitle, type, year, title);
-    var details = { pluginId: PLUGIN_ID, nativeId: nativeId, type: type, title: title, poster: imageUrl(attr(posterTag, "src")), backdrop: imageUrl(backdrop), description: bounded(firstMatch(hero, /ftv-content-hero__description[^>]*>([\s\S]*?)<\/div>/i), 10000) || undefined, year: year, genres: dedupe(genres.filter(Boolean), function (v) { return v; }).slice(0, 30), runtime: positiveInt(runtimeText) || undefined, hasParentStreams: type === "movie", episodes: [] };
+    var details = { pluginId: PLUGIN_ID, nativeId: nativeId, type: type, title: title, poster: imageFromTag(posterTag), backdrop: imageUrl(backdrop), description: bounded(firstMatch(hero, /ftv-content-hero__description[^>]*>([\s\S]*?)<\/div>/i), 10000) || undefined, year: year, genres: dedupe(genres.filter(Boolean), function (v) { return v; }).slice(0, 30), runtime: positiveInt(runtimeText) || undefined, hasParentStreams: type === "movie", episodes: [] };
     if (searchTitle) details.searchTitle = searchTitle;
     return details;
   }

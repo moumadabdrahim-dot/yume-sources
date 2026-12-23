@@ -8,9 +8,9 @@
       "apiVersion": 2,
       "autoInstall": true,
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/manifest.json",
-      "manifestSha256": "f91d57855fba617980128ca9cccd72bba1ed6d146a944361f546d812e13f3800",
+      "manifestSha256": "4160470e3f441edf8c02cb9ce5eb093745e6dd08739e43fdd81c7bd118cc52a4",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/5tv/5tv.js",
-      "scriptSha256": "9bf934b8fa0cea1954fd2ea15523a012bc5d86f62587b2b4e0fd3d67714a8be0",
+      "scriptSha256": "981d4b81726045b455b3c77caacae70d5317d32f129c452498c02cc54dd43b17",
       "capabilities": [
         "home",
         "search",

@@ -29,7 +29,7 @@ test('current production manifests are discovered with matching hashes', () => {
   const root = path.resolve(__dirname, '..');
   const { schemaVersion, plugins: list, disabledPluginIds } = index(root);
   assert.equal(schemaVersion, 1);
-  const ids = ['5tv', 'anime3rb', 'cimacloud', 'dramaworld', 'egywatch', 'kisskh', 'oscar'];
+  const ids = ['5tv', 'anime3rb', 'cimacloud', 'dramaworld', 'egywatch', 'kisskh', 'oscar', 'witanime'];
   const manifests = ids.map(id => {
     const filename = id === 'oscar' ? 'manifest.json' : `plugins/${id}/manifest.json`;
     const manifest = JSON.parse(fs.readFileSync(path.join(root, filename), 'utf8'));

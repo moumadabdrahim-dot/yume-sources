@@ -2,11 +2,12 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.1";
+  var VERSION = "0.1.2";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
   var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+  var ACCEPT_LANGUAGE = "ar,en-US;q=0.9,en;q=0.8";
   var MAX_BODY = 1500000;
   var HOME = [
     ["popular-episodes", "series", "الأكثر مشاهدة", "الحلقات الأكثر مشاهدة"],
@@ -171,7 +172,17 @@
     var response;
     try {
       response = await request(path, {
-        headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+          "Accept-Language": ACCEPT_LANGUAGE,
+          "Upgrade-Insecure-Requests": "1",
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-User": "?1",
+          "Sec-Fetch-Site": "same-origin",
+          Referer: BASE + "/"
+        }, redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
       });
     } catch (_) { fail("NETWORK"); }
     if (!response || !response.ok) {
@@ -535,7 +546,17 @@
     var response;
     try {
       response = await request(path, {
-        headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+          "Accept-Language": ACCEPT_LANGUAGE,
+          "Upgrade-Insecure-Requests": "1",
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-User": "?1",
+          "Sec-Fetch-Site": "same-origin",
+          Referer: BASE + "/"
+        },
         redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
       });
     } catch (_) { fail("NETWORK"); }
@@ -594,8 +615,11 @@
     }
     return result.slice(0, 32);
   }
-  async function watchGateSources(path) {
-    var page = await readWatchPage(path);
+  async function watchGateSources(path, page) {
+    // Reuse the page/CSRF/session that was already fetched by watchSources.
+    // Fetching the watch page a second time can rotate the anonymous session
+    // or trigger an edge challenge before the sources POST.
+    page = page || await readWatchPage(path);
     if (!page.sourcesUrl) return null;
     var response;
     try {
@@ -603,6 +627,7 @@
         method: "POST", body: "", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 512000,
         headers: {
           "User-Agent": USER_AGENT, Accept: "application/json", "X-CSRF-TOKEN": page.csrf,
+          "Accept-Language": ACCEPT_LANGUAGE, "Cache-Control": "no-cache", Pragma: "no-cache",
           Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
           "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
         }
@@ -635,6 +660,7 @@
         method: "POST", body: "", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 128000,
         headers: {
           "User-Agent": USER_AGENT, Accept: "application/json", "X-CSRF-TOKEN": page.csrf,
+          "Accept-Language": ACCEPT_LANGUAGE, "Cache-Control": "no-cache", Pragma: "no-cache",
           Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
           "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
         }
@@ -661,7 +687,7 @@
     var gateResponse;
     var gateHeaders = {
       "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "ar,en-US;q=0.9,en;q=0.8", "Sec-Fetch-Site": "same-origin",
+      "Accept-Language": ACCEPT_LANGUAGE, "Upgrade-Insecure-Requests": "1", "Sec-Fetch-Site": "same-origin",
       "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"
     };
     if (referrerPolicy.toLowerCase() === "origin") gateHeaders.Referer = BASE + "/";
@@ -724,7 +750,7 @@
     // have no sourcesUrl at all.
     if (watchPage.sourcesUrl) {
       try {
-        var gated = await watchGateSources(path);
+        var gated = await watchGateSources(path, watchPage);
         if (gated && gated.rows.length) return { path: path, sources: gated.rows, mode: "gate" };
       } catch (error) {
         var directAfterFailure = sources(watchPage.doc);

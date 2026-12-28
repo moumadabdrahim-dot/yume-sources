@@ -123,13 +123,13 @@
     {
       "id": "witanime",
       "name": "WitAnime",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "apiVersion": 2,
       "autoInstall": true,
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/witanime/manifest.json",
-      "manifestSha256": "1ede58ccdb04740497b64df81d12cdb7f421702f0b9c4278c501588d605bdb68",
+      "manifestSha256": "a1216646319ddc4c13d78ec98be9f98ace8fbdb724b4d1a344152cabf0393961",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/witanime/witanime.js",
-      "scriptSha256": "d5d58bed26248dfac4053e4dc4fefbfb30fa151865d54f9a967e27ce040cf062",
+      "scriptSha256": "7afeb982be96d0606dc35ed28fe390de572abe458063aedb3cafcd5c2e56d085",
       "capabilities": [
         "home",
         "search",

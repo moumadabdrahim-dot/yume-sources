@@ -159,15 +159,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.1');
+    assert.equal(source.version, '0.1.2');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.1"/);
+    assert.match(code, /VERSION = "0\.1\.2"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.1');
+    assert.equal(entry.version, '0.1.2');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -344,8 +344,17 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.deepEqual(Array.from(options, option => option.title), ['Videa', 'GoFile']);
     assert.equal(options[0].quality, 'FHD');
     assert.equal(options[0].language, 'jp');
+    const pageCall = calls.find(call => call.url.endsWith('/watch/same/12.5'));
+    assert.ok(pageCall);
+    assert.equal(pageCall.options.headers['Accept-Language'], 'ar,en-US;q=0.9,en;q=0.8');
+    assert.equal(pageCall.options.headers['Upgrade-Insecure-Requests'], '1');
+    assert.equal(pageCall.options.headers['Sec-Fetch-Dest'], 'document');
+    assert.equal(pageCall.options.headers['Sec-Fetch-Mode'], 'navigate');
+    assert.equal(pageCall.options.headers['Sec-Fetch-Site'], 'same-origin');
+    assert.equal(pageCall.options.headers.Referer, base + '/');
     const sourceCall = calls.find(call => call.url.endsWith('/sources') && call.options.method === 'POST');
     assert.ok(sourceCall);
+    assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5')).length, 1);
     assert.match(sourceCall.options.headers.Cookie, /XSRF-TOKEN=csrf-fixture/);
     assert.match(sourceCall.options.headers.Cookie, /witanime-session=session-fixture/);
     context.__yume_extract_v1 = async () => ({ streams: [{ url: media + '/selected.m3u8', type: 'hls' }] });

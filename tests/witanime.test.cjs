@@ -85,7 +85,11 @@ function bootstrap(routes) {
     var status = value.status || 200;
     return {
       status: status, ok: status >= 200 && status < 300, url: value.url || url,
-      headers: { get: function (name) { return name === "content-type" ? value.mime || null : null; } },
+      headers: { get: function (name) {
+        name = String(name).toLowerCase();
+        if (name === "content-type") return value.mime || null;
+        return value.headers && value.headers[name] || null;
+      } },
       text: async function () { return value.body; }
     };
   };
@@ -155,15 +159,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.0');
+    assert.equal(source.version, '0.1.1');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.0"/);
+    assert.match(code, /VERSION = "0\.1\.1"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.0');
+    assert.equal(entry.version, '0.1.1');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -318,6 +322,41 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.equal(request.url, 'https://www.ok.ru/videoembed/123');
     assert.equal(result.streams.length, 1);
     assert.equal(result.streams[0].type, 'hls');
+  });
+
+  test('CSRF sources manifest exposes deferred servers and resolves only the selected gate', async () => {
+    const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
+    const payload = JSON.stringify({
+      players: { FHD: [{ token: 'stream-token', label: 'Videa', version: 'sub', lang: 'jp' }] },
+      downloads: { HD: [{ token: 'download-token', label: 'GoFile', version: 'sub', lang: 'jp' }] }
+    });
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage, headers: { 'set-cookie': 'XSRF-TOKEN=csrf-fixture; Path=/, witanime-session=session-fixture; Path=/' } },
+      [base + '/watch/same/12.5/sources']: { body: payload },
+      [base + '/watch/stream-source/stream-token']: { body: JSON.stringify({ gateUrl: '/watch/stream-gate/stream-token' }) },
+      [base + '/watch/stream-gate/stream-token']: { status: 302, headers: { location: media + '/selected.m3u8' } },
+      [media + '/selected.m3u8']: { mime: 'application/vnd.apple.mpegurl' }
+    });
+    const { plugin, context, calls } = load(routes);
+    const id = 'episode:same/12.5';
+    const options = (await plugin.getStreams({ id })).options;
+    assert.deepEqual(Array.from(options, option => option.title), ['Videa', 'GoFile']);
+    assert.equal(options[0].quality, 'FHD');
+    assert.equal(options[0].language, 'jp');
+    const sourceCall = calls.find(call => call.url.endsWith('/sources') && call.options.method === 'POST');
+    assert.ok(sourceCall);
+    assert.match(sourceCall.options.headers.Cookie, /XSRF-TOKEN=csrf-fixture/);
+    assert.match(sourceCall.options.headers.Cookie, /witanime-session=session-fixture/);
+    context.__yume_extract_v1 = async () => ({ streams: [{ url: media + '/selected.m3u8', type: 'hls' }] });
+    const resolved = await plugin.resolveStreamOption({ id, token: options[0].token });
+    assert.equal(resolved.streams[0].url, media + '/selected.m3u8');
+    assert.equal(resolved.streams[0].type, 'hls');
+    const externalCalls = calls.filter(call => call.url.startsWith(media + '/'));
+    assert.ok(externalCalls.length > 0);
+    assert.ok(externalCalls.every(call => !call.options.headers.Cookie));
+    assert.equal(calls.filter(call => call.url.endsWith('/stream-source/stream-token')).length, 1);
+    assert.equal(calls.filter(call => call.url.endsWith('/stream-source/download-token')).length, 0);
   });
 
   test('network, access denial, empty markup, redirects and HTML masquerading as video are distinguished', async () => {

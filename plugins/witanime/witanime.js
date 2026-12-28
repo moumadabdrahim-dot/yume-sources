@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.0";
+  var VERSION = "0.1.1";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -21,6 +21,11 @@
     "browse-movies": { path: "/movies", type: "movie" }
   };
   var EMBED_HOSTS = ["ok.ru", "www.ok.ru", "odnoklassniki.ru", "mp4upload.com", "www.mp4upload.com", "mediafire.com", "www.mediafire.com"];
+  // WitAnime's watch page is a normal same-origin session: the page issues
+  // anonymous cookies, then uses the CSRF token from that same page for the
+  // sources/gate calls. Keep this jar in memory only; never put cookies or
+  // CSRF values in a stream option token.
+  var SESSION_COOKIES = Object.create(null);
   var VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
   var ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
 
@@ -130,10 +135,42 @@
     }
     return false;
   }
+  function cookieHeader() {
+    return Object.keys(SESSION_COOKIES).map(function (key) {
+      return key + "=" + SESSION_COOKIES[key];
+    }).join("; ");
+  }
+  function rememberCookies(response) {
+    if (!response || !response.headers || typeof response.headers.get !== "function") return;
+    var raw = String(response.headers.get("set-cookie") || "");
+    if (!raw) return;
+    // FetchBridge exposes response headers as a bounded string. Cookie values
+    // used by this site do not contain unquoted commas; split only at cookie
+    // boundaries and retain the first name=value pair of each Set-Cookie.
+    raw.split(/,\s*(?=[^;,\s]+=)/).forEach(function (part) {
+      var pair = String(part).split(";", 1)[0], match = /^\s*([^=\s;]+)=([^;]*)$/.exec(pair);
+      if (!match || /[\u0000-\u001f\u007f]/.test(match[2])) return;
+      SESSION_COOKIES[match[1]] = match[2];
+    });
+  }
+  function requestUrl(value) {
+    var raw = String(value || "");
+    return /^https:\/\//i.test(raw) ? raw : BASE + (raw[0] === "/" ? raw : "/" + raw);
+  }
+  async function request(value, options) {
+    options = options || {};
+    var headers = Object.assign({}, options.headers || {}), cookies = cookieHeader();
+    var url = requestUrl(value);
+    if (cookies && /^https:\/\/witanime\.site(?:\/|$)/i.test(url) && !Object.keys(headers).some(function (key) { return key.toLowerCase() === "cookie"; })) headers.Cookie = cookies;
+    var next = Object.assign({}, options, { headers: headers });
+    var response = await root.fetch(url, next);
+    rememberCookies(response);
+    return response;
+  }
   async function readPage(path) {
     var response;
     try {
-      response = await root.fetch(BASE + path, {
+      response = await request(path, {
         headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" }, redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
       });
     } catch (_) { fail("NETWORK"); }
@@ -494,6 +531,165 @@
     };
     if (expected[row.type].indexOf(mime) < 0) fail("INVALID_MEDIA_TYPE");
   }
+  async function readWatchPage(path) {
+    var response;
+    try {
+      response = await request(path, {
+        headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+        redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
+      });
+    } catch (_) { fail("NETWORK"); }
+    if (!response || !response.ok) {
+      var status = Number(response && response.status);
+      fail(status >= 300 && status <= 599 ? "HTTP_" + status : "NETWORK");
+    }
+    if (response.url && !sitePath(response.url)) fail("INVALID_REDIRECT");
+    var html;
+    try { html = await response.text(); } catch (_) { fail("NETWORK"); }
+    if (typeof html !== "string" || !html.trim() || html.length > MAX_BODY) fail("INVALID_BODY");
+    var doc = document(html);
+    if (!doc.main) fail("UNRECOGNIZED_PAGE");
+    var csrfMatch = /<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)/i.exec(html);
+    var sourceMatch = /sourcesUrl\s*:\s*["']([^"']+)/i.exec(html);
+    return {
+      path: path,
+      doc: doc,
+      csrf: csrfMatch ? decode(csrfMatch[1]) : "",
+      sourcesUrl: sourceMatch ? decode(sourceMatch[1]).replace(/\\\//g, "/") : ""
+    };
+  }
+  function parseWatchSourcesPayload(payload) {
+    var result = [], seen = Object.create(null);
+    function collect(group, kind, defaultVersion) {
+      if (!group || typeof group !== "object" || Array.isArray(group)) return;
+      Object.keys(group).forEach(function (qualityKey) {
+        var rows = Array.isArray(group[qualityKey]) ? group[qualityKey] : [];
+        rows.forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          var token = clean(item.token, 4096), name = clean(item.label || item.name, 80);
+          if (!token || !name) return;
+          var version = clean(item.version || defaultVersion || "sub", 20) || "sub";
+          var language = clean(item.lang || (version === "dub" ? "ar" : "jp"), 20) || undefined;
+          var quality = clean(qualityKey, 35) || undefined;
+          var key = JSON.stringify(["gate", kind, token, version, language || "", quality || "", name.toLowerCase()]);
+          if (seen[key]) return;
+          seen[key] = true;
+          result.push({
+            mode: "gate", kind: kind, token: token, name: name, quality: quality,
+            language: language, version: version, key: key
+          });
+        });
+      });
+    }
+    collect(payload && payload.players, "stream", "sub");
+    collect(payload && payload.downloads, "download", "sub");
+    var versions = payload && payload.versions;
+    if (versions && typeof versions === "object" && !Array.isArray(versions)) {
+      Object.keys(versions).forEach(function (version) {
+        var group = versions[version];
+        if (!group || typeof group !== "object") return;
+        collect(group.players, "stream", version);
+        collect(group.downloads, "download", version);
+      });
+    }
+    return result.slice(0, 32);
+  }
+  async function watchGateSources(path) {
+    var page = await readWatchPage(path);
+    if (!page.sourcesUrl) return null;
+    var response;
+    try {
+      response = await request(page.sourcesUrl, {
+        method: "POST", body: "", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 512000,
+        headers: {
+          "User-Agent": USER_AGENT, Accept: "application/json", "X-CSRF-TOKEN": page.csrf,
+          Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
+        }
+      });
+    } catch (_) { fail("SOURCES_NETWORK"); }
+    if (!response || !response.ok) {
+      var status = Number(response && response.status);
+      fail(status >= 300 && status <= 599 ? "SOURCES_HTTP_" + status : "SOURCES_UNAVAILABLE");
+    }
+    var raw;
+    try { raw = await response.text(); } catch (_) { fail("SOURCES_NETWORK"); }
+    var payload;
+    try { payload = JSON.parse(raw); } catch (_) { fail("SOURCES_INVALID_JSON"); }
+    var rows = parseWatchSourcesPayload(payload);
+    if (!rows.length) fail("SOURCES_EMPTY");
+    return { path: path, mode: "gate", rows: rows };
+  }
+  function absoluteWatchUrl(value) {
+    var raw = String(value || "").trim();
+    if (/^https:\/\//i.test(raw)) return https(raw);
+    return https(raw, BASE);
+  }
+  async function resolveGateSource(path, row) {
+    var page = await readWatchPage(path);
+    var encoded = encodeURIComponent(row.token);
+    var sourcePath = "/watch/" + (row.kind === "download" ? "download" : "stream") + "-source/" + encoded;
+    var response;
+    try {
+      response = await request(sourcePath, {
+        method: "POST", body: "", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 128000,
+        headers: {
+          "User-Agent": USER_AGENT, Accept: "application/json", "X-CSRF-TOKEN": page.csrf,
+          Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
+        }
+      });
+    } catch (_) { fail("GATE_NETWORK"); }
+    if (!response || !response.ok) {
+      var sourceStatus = Number(response && response.status);
+      fail(sourceStatus >= 300 && sourceStatus <= 599 ? "GATE_HTTP_" + sourceStatus : "GATE_UNAVAILABLE");
+    }
+    var gatePath = "/watch/" + (row.kind === "download" ? "download" : "stream") + "-gate/" + encoded;
+    var referrerPolicy = "no-referrer", sourceBody = "";
+    try {
+      sourceBody = await response.text();
+      var sourceJson = JSON.parse(sourceBody);
+      if (sourceJson && typeof sourceJson.gateUrl === "string" && sourceJson.gateUrl.trim()) gatePath = sourceJson.gateUrl.trim();
+      if (sourceJson && typeof sourceJson.referrerPolicy === "string" && sourceJson.referrerPolicy.trim()) referrerPolicy = sourceJson.referrerPolicy.trim();
+    } catch (_) {
+      // The documented endpoint returns JSON. A non-JSON success is not a
+      // playable response and must fail closed rather than scraping it.
+      fail("GATE_INVALID_JSON");
+    }
+    var gateUrl = absoluteWatchUrl(gatePath);
+    if (!gateUrl) fail("GATE_INVALID_URL");
+    var gateResponse;
+    var gateHeaders = {
+      "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "ar,en-US;q=0.9,en;q=0.8", "Sec-Fetch-Site": "same-origin",
+      "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "iframe"
+    };
+    if (referrerPolicy.toLowerCase() === "origin") gateHeaders.Referer = BASE + "/";
+    try {
+      gateResponse = await request(gateUrl, {
+        method: "GET", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 512000,
+        headers: gateHeaders
+      });
+    } catch (_) { fail("GATE_NETWORK"); }
+    if (!gateResponse || (gateResponse.status < 200 || gateResponse.status >= 400) && gateResponse.status !== 304) {
+      var gateStatus = Number(gateResponse && gateResponse.status);
+      fail(gateStatus >= 300 && gateStatus <= 599 ? "GATE_HTTP_" + gateStatus : "GATE_UNAVAILABLE");
+    }
+    var location = gateResponse && gateResponse.headers && typeof gateResponse.headers.get === "function" ? gateResponse.headers.get("location") : "";
+    var target = absoluteWatchUrl(location);
+    if (!target && gateResponse) {
+      var gateBody = "";
+      try { gateBody = await gateResponse.text(); } catch (_) { gateBody = ""; }
+      var match = /<(?:iframe|source)[^>]+src=["']([^"']+)/i.exec(gateBody) || /\b(?:url|src)\s*=\s*["']([^"']+)/i.exec(gateBody);
+      target = match ? absoluteWatchUrl(decode(match[1])) : "";
+    }
+    if (!target) fail("GATE_URL_UNAVAILABLE");
+    var type = mediaType(target, "");
+    if (type) return { url: target, type: type, headers: { Referer: BASE + path }, quality: row.quality, language: row.language };
+    var host = /^https:\/\/([^/?#]+)/i.exec(target);
+    if (!host || EMBED_HOSTS.indexOf(host[1].toLowerCase()) < 0) fail("UNSUPPORTED_GATE_HOST");
+    return { url: target, type: "embed", headers: { Referer: BASE + path }, quality: row.quality, language: row.language };
+  }
   function sources(doc) {
     var nodes = descendants(doc.main), result = [], seen = Object.create(null);
     for (var node of nodes) {
@@ -522,16 +718,32 @@
       path = movieWatch(descendants(details.main), target);
     }
     if (!path) fail("WATCH_LINK_UNAVAILABLE");
-    var found = sources(await readPage(path));
+    var watchPage = await readWatchPage(path);
+    // Current WitAnime uses a CSRF-protected sources manifest. Keep the old
+    // direct-player parser as a compatibility fallback for older pages that
+    // have no sourcesUrl at all.
+    if (watchPage.sourcesUrl) {
+      try {
+        var gated = await watchGateSources(path);
+        if (gated && gated.rows.length) return { path: path, sources: gated.rows, mode: "gate" };
+      } catch (error) {
+        var directAfterFailure = sources(watchPage.doc);
+        if (directAfterFailure.length) return { path: path, sources: directAfterFailure, mode: "direct" };
+        throw error;
+      }
+    }
+    var found = sources(watchPage.doc);
     if (!found.length) fail("PUBLIC_PLAYBACK_SOURCE_UNAVAILABLE");
-    return { path: path, sources: found };
+    return { path: path, sources: found, mode: "direct" };
   }
   async function getStreams(args) {
     var found = await watchSources(args.id);
     return { options: found.sources.map(function (row, i) {
       return {
-        pluginId: ID, nativeId: args.id, title: "سيرفر " + (i + 1), quality: row.quality, language: row.language,
-        token: JSON.stringify({ version: VERSION, id: args.id, key: row.key })
+        pluginId: ID, nativeId: args.id, title: row.name || "سيرفر " + (i + 1), quality: row.quality, language: row.language,
+        token: JSON.stringify(found.mode === "gate" ?
+          { version: VERSION, id: args.id, mode: "gate", kind: row.kind, token: row.token } :
+          { version: VERSION, id: args.id, key: row.key })
       };
     }) };
   }
@@ -539,11 +751,35 @@
     var token;
     if (typeof args.token !== "string" || args.token.length > 8192) fail("INVALID_OPTION");
     try { token = JSON.parse(args.token); } catch (_) { fail("INVALID_OPTION"); }
-    if (!token || token.version !== VERSION || token.id !== args.id || typeof token.key !== "string") fail("INVALID_OPTION");
+    if (!token || token.version !== VERSION || token.id !== args.id ||
+      (token.mode === "gate" ? (typeof token.kind !== "string" || typeof token.token !== "string") : typeof token.key !== "string")) fail("INVALID_OPTION");
     var found = await watchSources(args.id);
-    var selected = found.sources.find(function (row) { return row.key === token.key; });
+    var selected = found.sources.find(function (row) {
+      return token.mode === "gate" ? row.mode === "gate" && row.kind === token.kind && row.token === token.token : row.key === token.key;
+    });
     if (!selected) fail("STALE_OPTION");
     var referrer = BASE + found.path;
+    if (token.mode === "gate") {
+      var gated = await resolveGateSource(found.path, selected);
+      if (gated.type !== "embed") {
+        await verifyMedia(gated, referrer);
+        return { streams: [{ pluginId: ID, nativeId: args.id, url: gated.url, type: gated.type, title: selected.name || "WitAnime", quality: gated.quality, language: gated.language, headers: gated.headers, subtitles: [] }] };
+      }
+      if (typeof root.__yume_extract_v1 !== "function") fail("EXTRACTOR_UNAVAILABLE");
+      var gatedRaw, gatedResponse;
+      try {
+        gatedRaw = await root.__yume_extract_v1(JSON.stringify({ url: gated.url, referrer: referrer, timeoutMs: 12000, perAttemptTimeoutMs: 6000 }));
+        gatedResponse = typeof gatedRaw === "string" ? JSON.parse(gatedRaw) : gatedRaw;
+      } catch (_) { fail("EXTRACTION_FAILED"); }
+      var gatedStreams = (gatedResponse && Array.isArray(gatedResponse.streams) ? gatedResponse.streams : []).slice(0, 32).map(function (row) {
+        if (!row || !https(row.url)) return null;
+        var type = String(row.type || "").toLowerCase(), mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4" };
+        if (!has(mime, type) || mediaType(row.url, mime[type]) !== type) return null;
+        return { pluginId: ID, nativeId: args.id, url: row.url, type: type, title: selected.name || "WitAnime", quality: clean(row.quality, 35) || selected.quality, language: clean(row.language || row.lang, 20) || selected.language, headers: row.headers || { Referer: referrer }, subtitles: Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) { return s && subtitle(s.url, s.title || s.label, s.language || s.lang); }).filter(Boolean) : [] };
+      }).filter(Boolean);
+      if (!gatedStreams.length) fail("NO_PLAYABLE_STREAM");
+      return { streams: gatedStreams };
+    }
     function stream(row) {
       return {
         pluginId: ID, nativeId: args.id, url: row.url, type: row.type, title: "WitAnime",

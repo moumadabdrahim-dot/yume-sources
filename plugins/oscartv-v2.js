@@ -903,12 +903,54 @@
       page: { nextCursor: hasMore ? String(current + 1) : null, hasMore: hasMore, total: total || undefined }
     };
   }
+  // OscarTV's native application uses one aggregate search endpoint. Keeping
+  // one Yume search group is important because Yume creates a new JS runtime
+  // for every group; four groups would repeat domain discovery and signing.
   var SEARCH_CONFIG = [
-    { id: "movies", path: "/api/movies/", type: "movie" },
-    { id: "series", path: "/api/series/", type: "series" },
-    { id: "anime_movies", path: "/api/anime/", type: "anime", query: { anime_type: "movie" } },
-    { id: "anime_series", path: "/api/anime/", type: "anime", query: { anime_type: "tv,ova,ona,special" } }
+    { id: "all", path: "/api/search/all.php", type: "aggregate" }
   ];
+  function searchAllList(bucket) {
+    if (Array.isArray(bucket)) return bucket;
+    if (!bucket || typeof bucket !== "object") return [];
+    if (Array.isArray(bucket.data)) return bucket.data;
+    if (Array.isArray(bucket.items)) return bucket.items;
+    if (Array.isArray(bucket.results)) return bucket.results;
+    return [];
+  }
+  function searchAllTotal(bucket) {
+    if (!bucket || typeof bucket !== "object") return 0;
+    var pagination = bucket.pagination || bucket.meta;
+    var total = positiveInt(pagination && (pagination.total || pagination.total_items || pagination.totalItems));
+    return total || searchAllList(bucket).length;
+  }
+  function searchAllAnimeDisplayType(item) {
+    var animeType = optional(item && item.anime_type);
+    return animeType && animeType.toLowerCase() === "movie" ? "movie" : "series";
+  }
+  function searchAllItems(envelope) {
+    var data = envelope && envelope.data;
+    if (!data || typeof data !== "object" || Array.isArray(data)) fail("invalid aggregate search data");
+    if (data.data && typeof data.data === "object" && !Array.isArray(data.data) &&
+        (data.movies === undefined && data.series === undefined && data.anime === undefined)) {
+      data = data.data;
+    }
+    var items = [];
+    var total = 0;
+    function append(bucket, type, displayType) {
+      var values = searchAllList(data[bucket]);
+      total += searchAllTotal(data[bucket]);
+      values.forEach(function (raw) {
+        var mapped = mapMedia(raw, type);
+        if (!mapped) return;
+        if (displayType) mapped.searchDisplayType = displayType(raw);
+        items.push(mapped);
+      });
+    }
+    append("movies", "movie");
+    append("series", "series");
+    append("anime", "anime", searchAllAnimeDisplayType);
+    return { items: items, total: total || items.length };
+  }
   async function search(args) {
     args = args || {};
     var queryText = String(args.query == null ? "" : args.query).trim();
@@ -918,25 +960,15 @@
       if (SEARCH_CONFIG[i].id === args.groupId) { group = SEARCH_CONFIG[i]; break; }
     }
     if (!group) fail("unknown search group");
-    var pageNo = 1;
-    if (args.cursor !== undefined && args.cursor !== null) {
-      var cursor = String(args.cursor);
-      if (!/^[1-9][0-9]{0,3}$/.test(cursor) || Number(cursor) > MAX_PAGES) fail("invalid page cursor");
-      pageNo = Number(cursor);
-    }
+    if (args.cursor !== undefined && args.cursor !== null) fail("aggregate search pagination is unavailable");
     var limit = args.limit === undefined || args.limit === null ? 20 : Number(args.limit);
     if (!isFinite(limit) || Math.floor(limit) !== limit || limit < 1 || limit > 100) fail("invalid page limit");
-    var searchQuery = { search: queryText, page: pageNo, limit: limit };
-    Object.keys(group.query || {}).forEach(function (key) { searchQuery[key] = group.query[key]; });
-    var result = await list(group.path, searchQuery);
-    var current = positiveInt(result.pagination.page) || pageNo;
-    var pages = catalogPageCount(result);
-    var hasMore = current < MAX_PAGES && (pages ? current < pages : result.items.length >= limit);
-    var total = positiveInt(result.pagination.total);
+    var envelope = await request(group.path, { q: queryText, limit: limit, app_version: 19 });
+    var aggregate = searchAllItems(envelope);
     return {
       groupId: group.id,
-      items: result.items.map(function (item) { return mapMedia(item, group.type); }).filter(Boolean),
-      page: { nextCursor: hasMore ? String(current + 1) : null, hasMore: hasMore, total: total || undefined }
+      items: aggregate.items,
+      page: { nextCursor: null, hasMore: false, total: aggregate.total || undefined }
     };
   }
   var HOME_CATALOGS = [
@@ -1658,3 +1690,4 @@
       resolveStreamOption: resolveStreamOption };
   }
 })(typeof globalThis !== "undefined" ? globalThis : this);
+

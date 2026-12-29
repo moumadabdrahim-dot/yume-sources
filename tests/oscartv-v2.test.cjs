@@ -549,14 +549,17 @@ test('getHome bounds request concurrency, preserves catalog order, and isolates 
   ]);
 });
 
-test('manifest exposes only the requested ordered Home catalogs with paginated browse targets', () => {
-  assert.equal(manifest.version, '2.0.20');
+test('manifest exposes one aggregate search group while preserving ordered Home catalogs', () => {
+  assert.equal(manifest.version, '2.0.21');
   assert.ok(manifest.capabilities.includes('home'));
   assert.ok(manifest.capabilities.includes('search'));
-  assert.deepEqual(manifest.searchGroups.map(group => group.id), ['movies', 'series', 'anime_movies', 'anime_series']);
-  assert.deepEqual(manifest.searchGroups.slice(2).map(group => [group.types, group.displayType]), [
-    [['anime'], 'movie'], [['anime'], 'series']
-  ]);
+  assert.deepEqual(manifest.searchGroups, [{
+    id: 'all',
+    title: 'نتائج البحث',
+    types: ['movie', 'series', 'anime'],
+    pagination: false,
+    presentation: { posterShape: 'portrait' }
+  }]);
   const expected = [
     ['movies_top', 'رائج اليوم'], ['foreign_movies', 'أفلام أجنبية'], ['foreign_series', 'مسلسلات أجنبية'],
     ['foreign_latest', 'أحدث الأجنبي'], ['foreign_airing', 'يعرض الآن'], ['asian_series', 'مسلسلات آسيوية'],
@@ -953,40 +956,39 @@ test('opaque pagination cursor and query are forwarded to one catalog request', 
   assert.equal(page.page.nextCursor, null);
 });
 
-test('native search sends one request for the selected group and preserves pagination', async () => {
+test('native aggregate search uses one request and preserves movie, series, and anime classification', async () => {
   let observed;
   const plugin = loadPlugin(async (url) => {
     observed = new URL(url);
-    return apiResponse([{ id: 42, title_ar: 'نتيجة' }], { page: 2, page_count: 3, total: 41, per_page: 20 });
+    return apiResponse({
+      movies: { data: [{ id: 42, title_ar: 'فيلم' }], pagination: { total: 1 } },
+      series: { data: [{ id: 43, title_ar: 'مسلسل' }], pagination: { total: 1 } },
+      anime: {
+        data: [
+          { id: 44, title_ar: 'فيلم أنمي', anime_type: 'movie' },
+          { id: 45, title_ar: 'مسلسل أنمي', anime_type: 'tv' }
+        ],
+        pagination: { total: 2 }
+      }
+    });
   });
-  const page = await plugin.search({ query: ' تنانين ', groupId: 'series', cursor: '2', limit: 20 });
-  assert.equal(observed.pathname, '/api/series/');
-  assert.equal(observed.searchParams.get('search'), 'تنانين');
-  assert.equal(observed.searchParams.get('page'), '2');
-  assert.equal(page.groupId, 'series');
-  assert.equal(page.items[0].nativeId, 'series:42');
-  assert.deepEqual(JSON.parse(JSON.stringify(page.page)), { nextCursor: '3', hasMore: true, total: 41 });
+  const page = await plugin.search({ query: ' تنانين ', groupId: 'all', limit: 20 });
+  assert.equal(observed.pathname, '/api/search/all.php');
+  assert.equal(observed.searchParams.get('q'), 'تنانين');
+  assert.equal(observed.searchParams.get('limit'), '20');
+  assert.equal(observed.searchParams.get('app_version'), '19');
+  assert.deepEqual(JSON.parse(JSON.stringify(page.items.map(item => [item.nativeId, item.type, item.searchDisplayType]))), [
+    ['movie:42', 'movie', null],
+    ['series:43', 'series', null],
+    ['anime:44', 'anime', 'movie'],
+    ['anime:45', 'anime', 'series']
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(page.page)), { nextCursor: null, hasMore: false, total: 4 });
 });
 
-test('anime search routes use confirmed native type filters without adding sort parameters', async () => {
-  const observed = [];
-  const plugin = loadPlugin(async (url) => {
-    const parsed = new URL(url);
-    observed.push(parsed);
-    return apiResponse([{ id: parsed.searchParams.get('anime_type') === 'movie' ? 61 : 62, title_ar: 'نتيجة' }],
-      { page: Number(parsed.searchParams.get('page') || 1), page_count: 3, total: 41, per_page: 20 });
-  });
-  const movies = await plugin.search({ query: ' أنمي ', groupId: 'anime_movies', cursor: '2', limit: 20 });
-  const series = await plugin.search({ query: ' أنمي ', groupId: 'anime_series', cursor: '2', limit: 20 });
-
-  assert.deepEqual(observed.map(url => url.pathname), ['/api/anime/', '/api/anime/']);
-  assert.deepEqual(observed.map(url => url.searchParams.get('anime_type')), ['movie', 'tv,ova,ona,special']);
-  assert.ok(observed.every(url => url.searchParams.get('search') === 'أنمي' && url.searchParams.get('page') === '2'));
-  assert.ok(observed.every(url => !url.searchParams.has('sort_by')));
-  assert.deepEqual([movies.groupId, series.groupId], ['anime_movies', 'anime_series']);
-  assert.deepEqual([movies.items[0].type, series.items[0].type], ['anime', 'anime']);
-  assert.deepEqual([movies.items[0].nativeId, series.items[0].nativeId], ['anime:61', 'anime:62']);
-  assert.deepEqual([movies.page.nextCursor, series.page.nextCursor], ['3', '3']);
+test('aggregate search rejects pagination because Oscar all-search has no page parameter', async () => {
+  const plugin = loadPlugin(async () => apiResponse({ movies: { data: [] }, series: { data: [] }, anime: { data: [] } }));
+  await assert.rejects(plugin.search({ query: 'x', groupId: 'all', cursor: '2' }), /pagination is unavailable/);
 });
 
 test('native search rejects unknown groups before network access', async () => {
@@ -2160,7 +2162,6 @@ test('API client applies a bounded server Date offset to subsequent signatures',
 
 for (const [action, args] of [
   ['getCatalog', { catalogId: 'movies', type: 'movie' }],
-  ['search', { groupId: 'movies', query: 'Example' }],
 ]) {
   test(`${action} continues full pages when pagination metadata is missing`, async () => {
     const requests = [];
@@ -2442,3 +2443,4 @@ test('invalid challenge stops registration', async () => {
     /invalid V3 registration challenge/);
   assert.deepEqual(calls, ['/api/auth/anonymous.php', '/api/v3/devices/challenge.php']);
 });
+

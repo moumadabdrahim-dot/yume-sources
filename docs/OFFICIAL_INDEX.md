@@ -14,6 +14,11 @@ For the single-plugin OscarTV manifest, set the field at the root.
 Set `enabled: true` to remove the ID from the disabled list. The plugin
 returns to `plugins` if it qualifies for automatic installation.
 
+For a permanently removed plugin, delete its manifest and script and add its
+ID to `plugins/retired-plugin-ids.json`. The generator keeps the ID in
+`disabledPluginIds` even without files, so installed copies stay unavailable.
+Remove the ID from that file before reintroducing a plugin with the same ID.
+
 `autoInstall: true` opts a plugin into automatic installation. The root
 OscarTV manifest retains its existing automatic eligibility. `autoInstall: false`
 alone leaves a plugin out of both lists, except for the root's eligibility
@@ -25,8 +30,9 @@ regenerate the output with the official script.
 All URLs use the fixed official raw GitHub origin. Git text files must use LF
 in the repository; Windows checkout CRLF is normalized before hashing.
 
-The disabled list records availability. Plugin files, installed data, and
-user settings remain in place. Older clients ignore the new field and do
+The disabled list records availability. Temporarily disabled plugin files,
+installed data, and user settings remain in place. Permanently removed plugin
+files may be deleted from the repository; installed data is not erased by the index. Older clients ignore the new field and do
 not centrally disable previously installed plugins. Verify compatibility
 with the application before publishing the updated index.
 

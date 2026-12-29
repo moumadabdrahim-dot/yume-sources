@@ -29,14 +29,18 @@ test('current production manifests are discovered with matching hashes', () => {
   const root = path.resolve(__dirname, '..');
   const { schemaVersion, plugins: list, disabledPluginIds } = index(root);
   assert.equal(schemaVersion, 1);
-  const ids = ['5tv', 'anime3rb', 'cimacloud', 'dramaworld', 'egywatch', 'kisskh', 'oscar', 'witanime'];
+  const ids = ['5tv', 'anime3rb', 'cimacloud', 'dramaworld', 'egywatch', 'kisskh', 'oscar'];
   const manifests = ids.map(id => {
     const filename = id === 'oscar' ? 'manifest.json' : `plugins/${id}/manifest.json`;
     const manifest = JSON.parse(fs.readFileSync(path.join(root, filename), 'utf8'));
     return id === 'oscar' ? manifest : manifest.scrapers[0];
   });
   assert.deepEqual(manifests.map(manifest => manifest.id), ids);
-  assert.deepEqual(disabledPluginIds, manifests.filter(manifest => manifest.enabled === false).map(manifest => manifest.id));
+  const retired = JSON.parse(fs.readFileSync(path.join(root, 'plugins/retired-plugin-ids.json'), 'utf8'));
+  assert.deepEqual(retired, ['witanime']);
+  assert.deepEqual(disabledPluginIds, [
+    ...manifests.filter(manifest => manifest.enabled === false).map(manifest => manifest.id), ...retired
+  ].sort());
   assert.deepEqual(list.map(entry => entry.id), manifests.filter(manifest =>
     manifest.enabled !== false && (manifest.id === 'oscar' || manifest.autoInstall === true)
   ).map(manifest => manifest.id));
@@ -47,6 +51,20 @@ test('new plugin is discovered and its removal removes it', t => {
   assert.deepEqual(ids(root), ['newsource','oscar']);
   fs.rmSync(path.join(root, 'plugins', 'newsource'), { recursive:true });
   assert.deepEqual(ids(root), ['oscar']);
+});
+test('retired IDs remain disabled without plugin files and cannot be reintroduced accidentally', t => {
+  const root = setup(t);
+  const retiredPath = path.join(root, 'plugins', 'retired-plugin-ids.json');
+  fs.writeFileSync(retiredPath, JSON.stringify(['retired']));
+  assert.deepEqual(ids(root), ['oscar']);
+  assert.deepEqual(index(root).disabledPluginIds, ['retired']);
+  plugin(root, 'source', { id: 'RETIRED', autoInstall: false });
+  assert.throws(() => generate(root), /Retired plugin id still has a manifest/);
+  fs.rmSync(path.join(root, 'plugins', 'source'), { recursive: true });
+  fs.writeFileSync(retiredPath, JSON.stringify(['retired', 'RETIRED']));
+  assert.throws(() => generate(root), /Duplicate retired plugin id/);
+  fs.writeFileSync(retiredPath, JSON.stringify(['../invalid']));
+  assert.throws(() => generate(root), /Invalid retired plugin id/);
 });
 test('opted out and lab directories are excluded', t => {
   const root = setup(t);

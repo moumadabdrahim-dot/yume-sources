@@ -30,6 +30,20 @@ function generate(root) {
   const entries = [];
   const disabledPluginIds = [];
   const ids = new Set();
+  const retiredIds = new Set();
+  const retiredPath = 'plugins/retired-plugin-ids.json';
+  if (fs.existsSync(path.join(root, retiredPath))) {
+    const retired = JSON.parse(readFile(root, retiredPath).toString('utf8'));
+    if (!Array.isArray(retired)) throw Error('Retired plugin IDs must be an array');
+    for (const id of retired) {
+      if (!validId(id)) throw Error('Invalid retired plugin id');
+      const lower = id.toLowerCase();
+      if (retiredIds.has(lower)) throw Error(`Duplicate retired plugin id: ${id}`);
+      retiredIds.add(lower);
+      ids.add(lower);
+      disabledPluginIds.push(id);
+    }
+  }
   function addManifest(manifestPath, single = false) {
     const bytes = readFile(root, manifestPath);
     const manifest = JSON.parse(bytes.toString('utf8'));
@@ -39,6 +53,9 @@ function generate(root) {
     if (!Array.isArray(scrapers) || scrapers.length !== 1) throw Error(`Expected one scraper: ${manifestPath}`);
     for (const s of scrapers) {
       if (!s || typeof s !== 'object' || Array.isArray(s)) throw Error(`Invalid scraper: ${manifestPath}`);
+      if (typeof s.id === 'string' && retiredIds.has(s.id.toLowerCase())) {
+        throw Error(`Retired plugin id still has a manifest: ${s.id}`);
+      }
       const disabled = s.enabled === false;
       if (!disabled && !single && s.autoInstall !== true) continue;
       const api = s.apiVersion ?? manifest.apiVersion;

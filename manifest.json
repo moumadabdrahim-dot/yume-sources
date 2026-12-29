@@ -2,7 +2,7 @@
   "id": "oscar",
   "enabled": true,
   "name": "OscarTV",
-  "version": "2.0.21",
+  "version": "2.0.22",
   "filename": "plugins/oscartv-v2.js",
   "apiVersion": 2,
   "capabilities": ["home", "search", "details", "streams"],

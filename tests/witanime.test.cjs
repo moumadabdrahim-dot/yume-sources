@@ -159,15 +159,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.2');
+    assert.equal(source.version, '0.1.3');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.2"/);
+    assert.match(code, /VERSION = "0\.1\.3"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.2');
+    assert.equal(entry.version, '0.1.3');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -315,16 +315,19 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
       request = JSON.parse(raw);
       return { streams: [
         { url: media + '/master.m3u8', type: 'HLS' },
+        { url: media + '/opaque-video', type: 'WEBM' },
         { url: media + '/archive.zip', type: 'MP4' }
       ] };
     };
     const result = await plugin.resolveStreamOption({ id, token });
     assert.equal(request.url, 'https://www.ok.ru/videoembed/123');
-    assert.equal(result.streams.length, 1);
+    assert.equal(result.streams.length, 2);
     assert.equal(result.streams[0].type, 'hls');
+    assert.equal(result.streams[1].type, 'webm');
   });
 
   test('CSRF sources manifest exposes deferred servers and resolves only the selected gate', async () => {
+    const embed = 'https://app.videas.fr/embed/media/01234567-0123-4567-89ab-0123456789ab/';
     const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
       '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
     const payload = JSON.stringify({
@@ -335,8 +338,7 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
       [base + '/watch/same/12.5']: { body: watchPage, headers: { 'set-cookie': 'XSRF-TOKEN=csrf-fixture; Path=/, witanime-session=session-fixture; Path=/' } },
       [base + '/watch/same/12.5/sources']: { body: payload },
       [base + '/watch/stream-source/stream-token']: { body: JSON.stringify({ gateUrl: '/watch/stream-gate/stream-token' }) },
-      [base + '/watch/stream-gate/stream-token']: { status: 302, headers: { location: media + '/selected.m3u8' } },
-      [media + '/selected.m3u8']: { mime: 'application/vnd.apple.mpegurl' }
+      [base + '/watch/stream-gate/stream-token']: { status: 302, headers: { location: embed } }
     });
     const { plugin, context, calls } = load(routes);
     const id = 'episode:same/12.5';
@@ -357,13 +359,21 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5')).length, 1);
     assert.match(sourceCall.options.headers.Cookie, /XSRF-TOKEN=csrf-fixture/);
     assert.match(sourceCall.options.headers.Cookie, /witanime-session=session-fixture/);
-    context.__yume_extract_v1 = async () => ({ streams: [{ url: media + '/selected.m3u8', type: 'hls' }] });
+    context.__yume_extract_v1 = async raw => {
+      const request = JSON.parse(raw);
+      assert.equal(request.url, embed);
+      assert.equal(request.headers, undefined);
+      return { streams: [
+        { url: media + '/selected.m3u8', type: 'hls' },
+        { url: media + '/opaque', type: 'WEBM' }
+      ] };
+    };
     const resolved = await plugin.resolveStreamOption({ id, token: options[0].token });
     assert.equal(resolved.streams[0].url, media + '/selected.m3u8');
     assert.equal(resolved.streams[0].type, 'hls');
+    assert.equal(resolved.streams[1].type, 'webm');
     const externalCalls = calls.filter(call => call.url.startsWith(media + '/'));
-    assert.ok(externalCalls.length > 0);
-    assert.ok(externalCalls.every(call => !call.options.headers.Cookie));
+    assert.equal(externalCalls.length, 0);
     assert.equal(calls.filter(call => call.url.endsWith('/stream-source/stream-token')).length, 1);
     assert.equal(calls.filter(call => call.url.endsWith('/stream-source/download-token')).length, 0);
   });

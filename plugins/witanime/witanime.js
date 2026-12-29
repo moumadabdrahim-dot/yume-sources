@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.2";
+  var VERSION = "0.1.3";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -21,7 +21,7 @@
     "browse-series": { path: "/browse", type: "series" },
     "browse-movies": { path: "/movies", type: "movie" }
   };
-  var EMBED_HOSTS = ["ok.ru", "www.ok.ru", "odnoklassniki.ru", "mp4upload.com", "www.mp4upload.com", "mediafire.com", "www.mediafire.com"];
+  var EMBED_HOSTS = ["ok.ru", "www.ok.ru", "odnoklassniki.ru", "mp4upload.com", "www.mp4upload.com", "mediafire.com", "www.mediafire.com", "app.videas.com", "app.videas.fr"];
   // WitAnime's watch page is a normal same-origin session: the page issues
   // anonymous cookies, then uses the CSRF token from that same page for the
   // sources/gate calls. Keep this jar in memory only; never put cookies or
@@ -514,6 +514,7 @@
     if (/\.m3u8$/.test(path) || /^(?:application\/(?:x-mpegurl|vnd\.apple\.mpegurl)|audio\/mpegurl)$/i.test(mime || "")) return "hls";
     if (/\.mpd$/.test(path) || /^application\/dash\+xml$/i.test(mime || "")) return "dash";
     if (/\.mp4$/.test(path) || /^video\/mp4$/i.test(mime || "")) return "mp4";
+    if (/\.webm$/.test(path) || /^video\/webm$/i.test(mime || "")) return "webm";
     return "";
   }
   function subtitle(value, title, language) {
@@ -538,7 +539,8 @@
     var expected = {
       mp4: ["video/mp4"],
       hls: ["application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl"],
-      dash: ["application/dash+xml"]
+      dash: ["application/dash+xml"],
+      webm: ["video/webm"]
     };
     if (expected[row.type].indexOf(mime) < 0) fail("INVALID_MEDIA_TYPE");
   }
@@ -799,7 +801,7 @@
       } catch (_) { fail("EXTRACTION_FAILED"); }
       var gatedStreams = (gatedResponse && Array.isArray(gatedResponse.streams) ? gatedResponse.streams : []).slice(0, 32).map(function (row) {
         if (!row || !https(row.url)) return null;
-        var type = String(row.type || "").toLowerCase(), mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4" };
+        var type = String(row.type || "").toLowerCase(), mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4", webm: "video/webm" };
         if (!has(mime, type) || mediaType(row.url, mime[type]) !== type) return null;
         return { pluginId: ID, nativeId: args.id, url: row.url, type: type, title: selected.name || "WitAnime", quality: clean(row.quality, 35) || selected.quality, language: clean(row.language || row.lang, 20) || selected.language, headers: row.headers || { Referer: referrer }, subtitles: Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) { return s && subtitle(s.url, s.title || s.label, s.language || s.lang); }).filter(Boolean) : [] };
       }).filter(Boolean);
@@ -827,7 +829,7 @@
     var streams = results.slice(0, 32).map(function (row) {
       if (!row || !https(row.url)) return null;
       var type = String(row.type || "").toLowerCase();
-      var mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4" };
+      var mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4", webm: "video/webm" };
       if (!has(mime, type) || mediaType(row.url, mime[type]) !== type) return null;
       var subs = Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) {
         return s && subtitle(s.url, s.title || s.label, s.language || s.lang);

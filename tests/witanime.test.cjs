@@ -165,15 +165,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.4');
+    assert.equal(source.version, '0.1.5');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.4"/);
+    assert.match(code, /VERSION = "0\.1\.5"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.4');
+    assert.equal(entry.version, '0.1.5');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -384,6 +384,45 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.equal(calls.filter(call => call.url.endsWith('/stream-source/download-token')).length, 0);
   });
 
+  test('watch redirects stay same-site and data-watch-config supplies the sources endpoint', async () => {
+    const embed = 'https://app.videas.com/embed/media/01234567-0123-4567-89ab-0123456789ab/';
+    const watchPage = main('<meta name="csrf-token" content="csrf-config">' +
+      '<div data-watch-config="{&quot;sourcesUrl&quot;:&quot;\\/watch\\/same\\/12.5\\/sources&quot;}"></div>');
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { status: 302, headers: { location: '/watch/same/12.5/final' } },
+      [base + '/watch/same/12.5/final']: { body: watchPage, headers: { 'set-cookie': 'session-config=one; Path=/' } },
+      [base + '/watch/same/12.5/sources']: { body: JSON.stringify({ players: { HD: [{ token: 'config-token', label: 'Videas', lang: 'jp' }] } }) },
+      [base + '/watch/stream-source/config-token']: { body: JSON.stringify({ gateUrl: '/watch/stream-gate/config-token' }) },
+      [base + '/watch/stream-gate/config-token']: { status: 302, headers: { location: embed } }
+    });
+    const { plugin, calls } = load(routes);
+    const options = (await plugin.getStreams({ id: 'episode:same/12.5' })).options;
+    assert.equal(options.length, 1);
+    const sourceCall = calls.find(call => call.url.endsWith('/sources'));
+    assert.ok(sourceCall);
+    assert.match(sourceCall.options.headers.Cookie, /session-config=one/);
+    assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5')).length, 1);
+    assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5/final')).length, 1);
+  });
+
+  test('watch manifests do not require a semantic main element', async () => {
+    const watchPage = '<html><head><meta name="csrf-token" content="csrf-no-main"></head>' +
+      '<div data-watch-config="{&quot;sourcesUrl&quot;:&quot;\/watch\/same\/12.5\/sources&quot;}"></div></html>';
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage },
+      [base + '/watch/same/12.5/sources']: { body: JSON.stringify({ players: { HD: [{ token: 'no-main-token', label: 'Videas' }] } }) }
+    });
+    const { plugin } = load(routes);
+    assert.equal((await plugin.getStreams({ id: 'episode:same/12.5' })).options.length, 1);
+  });
+
+  test('watch source configuration cannot redirect the session to another origin', async () => {
+    const watchPage = main('<meta name="csrf-token" content="csrf-external">' +
+      '<div data-watch-config="{&quot;sourcesUrl&quot;:&quot;https://evil.example.test/sources&quot;}"></div>');
+    const { plugin } = load(createRoutes({ [base + '/watch/same/12.5']: { body: watchPage } }));
+    await assert.rejects(plugin.getStreams({ id: 'episode:same/12.5' }), /INVALID_SOURCES_URL/);
+  });
+
   test('gate option identity survives rotating source tokens and uses the current session token once', async () => {
     const embed = 'https://app.videas.com/embed/media/01234567-0123-4567-89ab-0123456789ab/';
     const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
@@ -486,8 +525,8 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
       assert.equal(calls[0].options.redirect, 'manual');
     }
     const gated = load(createRoutes({ [base + '/watch/same/12.5']: { body: main('<div data-sources="/protected"></div>') } }));
-    await assert.rejects(gated.plugin.getStreams({ id: 'episode:same/12.5' }), /PUBLIC_PLAYBACK_SOURCE_UNAVAILABLE/);
-    assert.equal(gated.calls.length, 1);
+    await assert.rejects(gated.plugin.getStreams({ id: 'episode:same/12.5' }), /SOURCES_NETWORK/);
+    assert.equal(gated.calls.length, 2);
     const wrongMime = load(createRoutes({ [media + '/master.m3u8']: { mime: 'text/html' } }));
     const args = { id: 'episode:same/12.5' };
     const option = (await wrongMime.plugin.getStreams(args)).options[1];

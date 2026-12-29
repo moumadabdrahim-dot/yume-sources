@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.4";
+  var VERSION = "0.1.5";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -159,6 +159,16 @@
     var raw = String(value || "");
     return /^https:\/\//i.test(raw) ? raw : BASE + (raw[0] === "/" ? raw : "/" + raw);
   }
+  function resolveSameSiteUrl(value, baseUrl) {
+    var raw = String(value || "").trim();
+    if (!raw) return "";
+    if (/^https:\/\//i.test(raw)) return https(raw);
+    if (raw[0] === "/") return https(BASE + raw);
+    var basePath = sitePath(baseUrl) || "/";
+    var slash = basePath.lastIndexOf("/");
+    var directory = slash >= 0 ? basePath.slice(0, slash + 1) : "/";
+    return https(BASE + directory + raw.replace(/^\.\//, ""));
+  }
   async function request(value, options, session) {
     options = options || {};
     session = session || Object.create(null);
@@ -169,6 +179,24 @@
     var response = await root.fetch(url, next);
     rememberCookies(response, session);
     return response;
+  }
+  // CloudStream's OkHttp client follows ordinary same-site redirects for the
+  // watch document. FetchBridge exposes manual redirects to plugins, so follow
+  // only bounded redirects that remain on witanime.site and keep the same
+  // in-memory cookie jar. Never forward this session to a third-party host.
+  async function requestSameSite(value, options, session) {
+    var current = requestUrl(value);
+    for (var hop = 0; hop < 4; hop++) {
+      var response = await request(current, Object.assign({}, options || {}, { redirect: "manual" }), session);
+      var status = Number(response && response.status);
+      if (status < 300 || status >= 400) return response;
+      var location = response && response.headers && typeof response.headers.get === "function" ?
+        response.headers.get("location") : "";
+      var target = resolveSameSiteUrl(location, current);
+      if (!target || !sitePath(target)) fail("INVALID_REDIRECT");
+      current = target;
+    }
+    fail("REDIRECT_LIMIT");
   }
   async function readPage(path, session) {
     var response;
@@ -549,7 +577,7 @@
   async function readWatchPage(path, session) {
     var response;
     try {
-      response = await request(path, {
+      response = await requestSameSite(path, {
         headers: {
           "User-Agent": USER_AGENT,
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -569,18 +597,37 @@
       fail(status >= 300 && status <= 599 ? "HTTP_" + status : "NETWORK");
     }
     if (response.url && !sitePath(response.url)) fail("INVALID_REDIRECT");
+    var finalPath = response.url && sitePath(response.url) || path;
+    finalPath = finalPath.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
+    if (finalPath.indexOf("/watch/") !== 0) fail("INVALID_WATCH_REDIRECT");
     var html;
     try { html = await response.text(); } catch (_) { fail("NETWORK"); }
     if (typeof html !== "string" || !html.trim() || html.length > MAX_BODY) fail("INVALID_BODY");
     var doc = document(html);
-    if (!doc.main) fail("UNRECOGNIZED_PAGE");
     var csrfMatch = /<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)/i.exec(html);
     var sourceMatch = /sourcesUrl\s*:\s*["']([^"']+)/i.exec(html);
+    var configuredSources = "";
+    var configNode = doc.nodes.find(function (node) { return node.a && node.a["data-watch-config"]; });
+    if (configNode) {
+      var configRaw = decode(configNode.a["data-watch-config"]);
+      var config;
+      try { config = JSON.parse(configRaw); } catch (_) { config = null; }
+      if (config && typeof config.sourcesUrl === "string") configuredSources = config.sourcesUrl;
+    }
+    // A watch document is not required to contain a semantic <main>. The
+    // reference provider accepts the page when it has the CSRF/watch config;
+    // requiring <main> here discarded valid source manifests for some titles.
+    if (!doc.main && !csrfMatch && !sourceMatch && !configuredSources) fail("UNRECOGNIZED_PAGE");
+    var sourceValue = sourceMatch ? sourceMatch[1] : configuredSources;
+    if (!sourceValue) sourceValue = finalPath + "/sources";
+    sourceValue = decode(sourceValue).replace(/\\\//g, "/");
+    var sourcesUrl = resolveSameSiteUrl(sourceValue, finalPath);
+    if (!sourcesUrl || !sitePath(sourcesUrl)) fail("INVALID_SOURCES_URL");
     return {
-      path: path,
+      path: finalPath,
       doc: doc,
       csrf: csrfMatch ? decode(csrfMatch[1]) : "",
-      sourcesUrl: sourceMatch ? decode(sourceMatch[1]).replace(/\\\//g, "/") : ""
+      sourcesUrl: sourcesUrl
     };
   }
   function parseWatchSourcesPayload(payload) {

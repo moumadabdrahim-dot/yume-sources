@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.6";
+  var VERSION = "0.1.7";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -21,7 +21,7 @@
     "browse-series": { path: "/browse", type: "series" },
     "browse-movies": { path: "/movies", type: "movie" }
   };
-  var EMBED_HOSTS = ["ok.ru", "www.ok.ru", "odnoklassniki.ru", "mp4upload.com", "www.mp4upload.com", "mediafire.com", "www.mediafire.com", "app.videas.com", "app.videas.fr"];
+  var EMBED_HOSTS = ["ok.ru", "m.ok.ru", "www.ok.ru", "odnoklassniki.ru", "mp4upload.com", "www.mp4upload.com", "mediafire.com", "www.mediafire.com", "app.videas.com", "app.videas.fr", "videa.hu", "mega.nz", "mega.co.nz", "my.mail.ru", "dotplay.net", "www.dotplay.net", "4shared.com", "www.4shared.com", "mid.yonaplay.net"];
   // WitAnime's watch page is a normal same-origin session: the page issues
   // anonymous cookies, then uses the CSRF token from that same page for the
   // sources/gate calls. Keep this jar in memory only; never put cookies or
@@ -554,10 +554,12 @@
   }
   async function verifyMedia(row, referrer) {
     var response;
+    var headers = { "User-Agent": USER_AGENT };
+    if (referrer) headers.Referer = referrer;
     try {
       response = await root.fetch(row.url, {
         method: "HEAD", redirect: "manual", timeoutMs: 5000, maxResponseBytes: 1024,
-        headers: { "User-Agent": USER_AGENT, Referer: referrer }
+        headers: headers
       });
     } catch (_) { fail("MEDIA_NETWORK"); }
     if (!response || !response.ok) {
@@ -604,7 +606,8 @@
     try { html = await response.text(); } catch (_) { fail("NETWORK"); }
     if (typeof html !== "string" || !html.trim() || html.length > MAX_BODY) fail("INVALID_BODY");
     var doc = document(html);
-    var csrfMatch = /<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)/i.exec(html);
+    var csrfNode = doc.nodes.find(function (node) { return node.tag === "meta" && node.a.name === "csrf-token"; });
+    var csrf = csrfNode && csrfNode.a.content || "";
     var sourceMatch = /sourcesUrl\s*:\s*["']([^"']+)/i.exec(html);
     var configuredSources = "";
     var configNode = doc.nodes.find(function (node) { return node.a && node.a["data-watch-config"]; });
@@ -617,7 +620,7 @@
     // A watch document is not required to contain a semantic <main>. The
     // reference provider accepts the page when it has the CSRF/watch config;
     // requiring <main> here discarded valid source manifests for some titles.
-    if (!doc.main && !csrfMatch && !sourceMatch && !configuredSources) fail("UNRECOGNIZED_PAGE");
+    if (!doc.main && !csrf && !sourceMatch && !configuredSources) fail("UNRECOGNIZED_PAGE");
     var sourceValue = sourceMatch ? sourceMatch[1] : configuredSources;
     if (!sourceValue) sourceValue = finalPath + "/sources";
     sourceValue = decode(sourceValue).replace(/\\\//g, "/");
@@ -626,7 +629,7 @@
     return {
       path: finalPath,
       doc: doc,
-      csrf: csrfMatch ? decode(csrfMatch[1]) : "",
+      csrf: csrf,
       sourcesUrl: sourcesUrl
     };
   }
@@ -762,6 +765,22 @@
     if (/^https:\/\//i.test(raw)) return https(raw);
     return https(raw, BASE);
   }
+  function supportedEmbed(url) {
+    var match = /^https:\/\/([^/?#]+)(\/[^?#]*)?/i.exec(url);
+    if (!match) return false;
+    var host = match[1].toLowerCase(), path = match[2] || "/";
+    if (EMBED_HOSTS.indexOf(host) < 0) return false;
+    if (host === "4shared.com" || host === "www.4shared.com") {
+      return /^\/(?:web\/embed\/file|file|video|embed|s)\/[a-z0-9_-]+(?:\/|$)/i.test(path);
+    }
+    if (host === "mid.yonaplay.net" || host === "dotplay.net" || host === "www.dotplay.net") {
+      return /^\/embed\/[a-z0-9_-]+\/?$/i.test(path);
+    }
+    if (host === "videa.hu") return /^\/player(?:\/|$)/i.test(path);
+    if (host === "mega.nz" || host === "mega.co.nz") return /^\/(?:file|embed)\/[a-z0-9_-]+\/?$/i.test(path) && /#[a-z0-9_-]{8,256}$/i.test(url);
+    if (host === "my.mail.ru") return /^\/video\//i.test(path);
+    return true;
+  }
   async function resolveGateSource(path, row, page, session) {
     page = page || await readWatchPage(path, session);
     var encoded = encodeURIComponent(row.token);
@@ -794,8 +813,8 @@
       // playable response and must fail closed rather than scraping it.
       fail("GATE_INVALID_JSON");
     }
-    var gateUrl = absoluteWatchUrl(gatePath);
-    if (!gateUrl) fail("GATE_INVALID_URL");
+    var gateUrl = resolveSameSiteUrl(gatePath, sourcePath);
+    if (!gateUrl || !sitePath(gateUrl)) fail("GATE_INVALID_URL");
     var gateResponse;
     var gateHeaders = {
       "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -823,13 +842,12 @@
     }
     if (!target) fail("GATE_URL_UNAVAILABLE");
     var type = mediaType(target, "");
-    if (type) return { url: target, type: type, headers: { Referer: BASE + path }, quality: row.quality, language: row.language };
-    var host = /^https:\/\/([^/?#]+)/i.exec(target);
-    if (!host || EMBED_HOSTS.indexOf(host[1].toLowerCase()) < 0) fail("UNSUPPORTED_GATE_HOST");
-    return { url: target, type: "embed", headers: { Referer: BASE + path }, quality: row.quality, language: row.language };
+    if (type) return { url: target, type: type, referrer: gateHeaders.Referer, headers: gateHeaders.Referer ? { Referer: gateHeaders.Referer } : {}, quality: row.quality, language: row.language };
+    if (!supportedEmbed(target)) fail("UNSUPPORTED_GATE_HOST");
+    return { url: target, type: "embed", referrer: gateHeaders.Referer, quality: row.quality, language: row.language };
   }
   function sources(doc) {
-    var nodes = descendants(doc.main), result = [], seen = Object.create(null);
+    var nodes = doc.main ? descendants(doc.main) : [], result = [], seen = Object.create(null);
     for (var node of nodes) {
       if (result.length === 32) break;
       var video = node.tag === "video" ? node : node.tag === "source" && node.parent && node.parent.tag === "video" ? node.parent : null;
@@ -837,7 +855,7 @@
       if (!video && !embed) continue;
       var url = https(node.a.src), host = /^https:\/\/([^/?#]+)/i.exec(url);
       if (!host) continue;
-      var type = embed ? (EMBED_HOSTS.indexOf(host[1].toLowerCase()) >= 0 ? "embed" : "") : mediaType(url, node.a.type);
+      var type = embed ? (supportedEmbed(url) ? "embed" : "") : mediaType(url, node.a.type);
       var quality = clean(node.a["data-quality"] || node.a.label, 35), language = clean(node.a["data-language"] || (video && video.a["data-language"]), 25);
       var key = JSON.stringify([type, url.split(/[?#]/, 1)[0], quality, language]);
       if (!type || seen[key]) continue;
@@ -858,6 +876,7 @@
     }
     if (!path) fail("WATCH_LINK_UNAVAILABLE");
     var watchPage = await readWatchPage(path, session);
+    path = watchPage.path;
     // Current WitAnime uses a CSRF-protected sources manifest. Keep the old
     // direct-player parser as a compatibility fallback for older pages that
     // have no sourcesUrl at all.
@@ -866,6 +885,7 @@
         var gated = await watchGateSources(path, watchPage, session);
         if (gated && gated.rows.length) return { path: path, page: watchPage, session: session, sources: gated.rows, mode: "gate" };
       } catch (error) {
+        if (/^WITANIME_SOURCES_HTTP_(?:401|403|429)$/.test(error && error.message)) throw error;
         var directAfterFailure = sources(watchPage.doc);
         if (directAfterFailure.length) return { path: path, page: watchPage, session: session, sources: directAfterFailure, mode: "direct" };
         throw error;
@@ -893,31 +913,32 @@
     if (!token || token.version !== VERSION || token.id !== args.id ||
       (token.mode === "gate" ? (typeof token.key !== "string" &&
         (typeof token.kind !== "string" || typeof token.token !== "string")) : typeof token.key !== "string")) fail("INVALID_OPTION");
-    var found = await watchSources(args.id, Object.create(null));
     if (token.mode === "gate" && token.ambiguous === true) fail("AMBIGUOUS_OPTION");
+    var found = await watchSources(args.id, Object.create(null));
     var selected = found.sources.find(function (row) {
       return token.mode === "gate" ? row.mode === "gate" && (row.key === token.key ||
         (!token.key && row.kind === token.kind && row.token === token.token)) : row.key === token.key;
     });
     if (!selected) fail("STALE_OPTION");
+    if (selected.ambiguous) fail("AMBIGUOUS_OPTION");
     var referrer = BASE + found.path;
     if (token.mode === "gate") {
       var gated = await resolveGateSource(found.path, selected, found.page, found.session);
       if (gated.type !== "embed") {
-        await verifyMedia(gated, referrer);
+        await verifyMedia(gated, gated.referrer);
         return { streams: [{ pluginId: ID, nativeId: args.id, url: gated.url, type: gated.type, title: selected.name || "WitAnime", quality: gated.quality, language: gated.language, headers: gated.headers, subtitles: [] }] };
       }
       if (typeof root.__yume_extract_v1 !== "function") fail("EXTRACTOR_UNAVAILABLE");
       var gatedRaw, gatedResponse;
       try {
-        gatedRaw = await root.__yume_extract_v1(JSON.stringify({ url: gated.url, referrer: referrer, timeoutMs: 12000, perAttemptTimeoutMs: 6000 }));
+        gatedRaw = await root.__yume_extract_v1(JSON.stringify({ url: gated.url, referrer: gated.referrer, timeoutMs: 12000, perAttemptTimeoutMs: 6000 }));
         gatedResponse = typeof gatedRaw === "string" ? JSON.parse(gatedRaw) : gatedRaw;
       } catch (_) { fail("EXTRACTION_FAILED"); }
       var gatedStreams = (gatedResponse && Array.isArray(gatedResponse.streams) ? gatedResponse.streams : []).slice(0, 32).map(function (row) {
         if (!row || !https(row.url)) return null;
         var type = String(row.type || "").toLowerCase(), mime = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml", mp4: "video/mp4", webm: "video/webm" };
         if (!has(mime, type) || mediaType(row.url, mime[type]) !== type) return null;
-        return { pluginId: ID, nativeId: args.id, url: row.url, type: type, title: selected.name || "WitAnime", quality: clean(row.quality, 35) || selected.quality, language: clean(row.language || row.lang, 20) || selected.language, headers: row.headers || { Referer: referrer }, subtitles: Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) { return s && subtitle(s.url, s.title || s.label, s.language || s.lang); }).filter(Boolean) : [] };
+        return { pluginId: ID, nativeId: args.id, url: row.url, type: type, title: selected.name || "WitAnime", quality: clean(row.quality, 35) || selected.quality, language: clean(row.language || row.lang, 20) || selected.language, headers: extractorHeaders(row), subtitles: Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) { return s && subtitle(s.url, s.title || s.label, s.language || s.lang); }).filter(Boolean) : [] };
       }).filter(Boolean);
       if (!gatedStreams.length) fail("NO_PLAYABLE_STREAM");
       return { streams: gatedStreams };
@@ -948,10 +969,18 @@
       var subs = Array.isArray(row.subtitles) ? row.subtitles.slice(0, 32).map(function (s) {
         return s && subtitle(s.url, s.title || s.label, s.language || s.lang);
       }).filter(Boolean) : [];
-      return stream({ url: row.url, type: type, quality: clean(row.quality, 35), headers: row.headers, subtitles: subs });
+      return stream({ url: row.url, type: type, quality: clean(row.quality, 35), language: clean(row.language || row.lang, 20), headers: extractorHeaders(row), subtitles: subs });
     }).filter(Boolean);
     if (!streams.length) fail("NO_PLAYABLE_STREAM");
     return { streams: streams };
+  }
+
+  function extractorHeaders(row) {
+    var headers = Object.assign({}, row.headers);
+    if (!Object.keys(headers).some(function (key) { return key.toLowerCase() === "referer"; }) && https(row.referrer)) {
+      headers.Referer = row.referrer;
+    }
+    return headers;
   }
 
   root.module.exports = { getHome: getHome, getCatalog: getCatalog, getCatalogFilters: getCatalogFilters,

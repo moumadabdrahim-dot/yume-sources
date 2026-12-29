@@ -165,15 +165,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.6');
+    assert.equal(source.version, '0.1.7');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.6"/);
+    assert.match(code, /VERSION = "0\.1\.7"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.6');
+    assert.equal(entry.version, '0.1.7');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -371,13 +371,14 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
       assert.equal(request.url, embed);
       assert.equal(request.headers, undefined);
       return { streams: [
-        { url: media + '/selected.m3u8', type: 'hls' },
+        { url: media + '/selected.m3u8', type: 'hls', headers: {}, referrer: 'https://app.videas.fr/' },
         { url: media + '/opaque', type: 'WEBM' }
       ] };
     };
     const resolved = await plugin.resolveStreamOption({ id, token: options[0].token });
     assert.equal(resolved.streams[0].url, media + '/selected.m3u8');
     assert.equal(resolved.streams[0].type, 'hls');
+    assert.equal(resolved.streams[0].headers.Referer, 'https://app.videas.fr/');
     assert.equal(resolved.streams[1].type, 'webm');
     const externalCalls = calls.filter(call => call.url.startsWith(media + '/'));
     assert.equal(externalCalls.length, 0);
@@ -387,7 +388,7 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
 
   test('watch redirects stay same-site and data-watch-config supplies the sources endpoint', async () => {
     const embed = 'https://app.videas.com/embed/media/01234567-0123-4567-89ab-0123456789ab/';
-    const watchPage = main('<meta name="csrf-token" content="csrf-config">' +
+    const watchPage = main('<meta content="csrf-config" name="csrf-token">' +
       '<div data-watch-config="{&quot;sourcesUrl&quot;:&quot;\\/watch\\/same\\/12.5\\/sources&quot;}"></div>');
     const routes = createRoutes({
       [base + '/watch/same/12.5']: { status: 302, headers: { location: '/watch/same/12.5/final' } },
@@ -401,6 +402,8 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.equal(options.length, 1);
     const sourceCall = calls.find(call => call.url.endsWith('/sources'));
     assert.ok(sourceCall);
+    assert.equal(sourceCall.options.headers.Referer, base + '/watch/same/12.5/final');
+    assert.equal(sourceCall.options.headers['X-CSRF-TOKEN'], 'csrf-config');
     assert.match(sourceCall.options.headers.Cookie, /session-config=one/);
     assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5')).length, 1);
     assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5/final')).length, 1);
@@ -422,6 +425,25 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
       '<div data-watch-config="{&quot;sourcesUrl&quot;:&quot;https://evil.example.test/sources&quot;}"></div>');
     const { plugin } = load(createRoutes({ [base + '/watch/same/12.5']: { body: watchPage } }));
     await assert.rejects(plugin.getStreams({ id: 'episode:same/12.5' }), /INVALID_SOURCES_URL/);
+  });
+
+  test('rate-limited sources stop before any fallback even when a player is present', async () => {
+    const { plugin, calls } = load(createRoutes({
+      [base + '/watch/same/12.5/sources']: { status: 429, headers: { 'retry-after': '60' } }
+    }));
+    await assert.rejects(plugin.getStreams({ id: 'episode:same/12.5' }), /SOURCES_HTTP_429/);
+    assert.equal(calls.length, 2);
+  });
+
+  test('a gate URL supplied by sources cannot send browser session data to another origin', async () => {
+    const id = 'episode:same/12.5';
+    const { plugin, calls } = load(createRoutes({
+      [base + '/watch/same/12.5/sources']: { body: '{"players":[{"token":"fixture-option","label":"OK.ru"}]}' },
+      [base + '/watch/stream-source/fixture-option']: { body: '{"gateUrl":"https://unrelated.example.org/iframe"}' }
+    }));
+    const [option] = (await plugin.getStreams({ id })).options;
+    await assert.rejects(plugin.resolveStreamOption({ id, token: option.token }), /GATE_INVALID_URL/);
+    assert.ok(calls.every(call => call.url.startsWith(base + '/')));
   });
 
   test('gate option identity survives rotating source tokens and uses the current session token once', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "WitAnime",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "تصفح كتالوج الأنمي والأفلام في WitAnime.",
   "apiVersion": 2,
   "scrapers": [
@@ -8,7 +8,7 @@
       "id": "witanime",
       "pluginId": "witanime",
       "name": "WitAnime",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "filename": "witanime.js",
       "supportedTypes": ["tv", "movie"],
       "contentLanguage": ["ar"],

@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.5";
+  var VERSION = "0.1.6";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -637,6 +637,11 @@
       if (!group || typeof group !== "object") return;
       function add(item, qualityKey, versionHint) {
         if (!item || typeof item !== "object" || Array.isArray(item)) return;
+        // Some response variants put a typed source in a generic `sources`
+        // array.  The response type is authoritative; never reinterpret a
+        // download item as a playback player based on its label or host.
+        var sourceType = clean(item.type || item.sourceType || item.category, 20).toLowerCase();
+        if (sourceType === "download" || sourceType === "downloads") return;
         var token = clean(item.token || item.sourceToken, 4096);
         if (!token) return;
         var provider = clean(item.provider || item.host || item.server || item.source || item.label || item.name, 80);
@@ -691,8 +696,10 @@
         else if (value && typeof value === "object") add(value, qualityKey, defaultVersion);
       });
     }
+    // Only `players` are playback choices.  `downloads` are a separate
+    // product flow and must never be exposed as stream options (their
+    // tokens use a different endpoint and cannot be resolved by the player).
     collect(payload && payload.players, "stream", "sub");
-    collect(payload && payload.downloads, "download", "sub");
     var versions = payload && payload.versions;
     if (versions && typeof versions === "object" && !Array.isArray(versions)) {
       Object.keys(versions).forEach(function (version) {
@@ -700,7 +707,6 @@
         if (!group || typeof group !== "object") return;
         if (group.players || group.downloads) {
           collect(group.players, "stream", version);
-          collect(group.downloads, "download", version);
         } else {
           collect(group, "stream", version);
         }
@@ -709,8 +715,14 @@
       versions.forEach(function (group) {
         if (!group || typeof group !== "object") return;
         var version = clean(group.version || group.name, 20) || "sub";
-        collect(group.players || group.sources || group, "stream", version);
-        collect(group.downloads, "download", version);
+        if (group.players || group.downloads) {
+          // A version may contain both playback and download groups.  Never
+          // pass the whole version object to collect: that would reinterpret
+          // a download-only group as a player list.
+          collect(group.players, "stream", version);
+        } else {
+          collect(group.sources || group, "stream", version);
+        }
       });
     }
     return result.slice(0, 32);

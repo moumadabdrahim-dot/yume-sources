@@ -165,15 +165,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.5');
+    assert.equal(source.version, '0.1.6');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.5"/);
+    assert.match(code, /VERSION = "0\.1\.6"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.5');
+    assert.equal(entry.version, '0.1.6');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -349,7 +349,8 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     const { plugin, context, calls } = load(routes);
     const id = 'episode:same/12.5';
     const options = (await plugin.getStreams({ id })).options;
-    assert.deepEqual(Array.from(options, option => option.title), ['Videa', 'GoFile']);
+    // `downloads` are not playback choices and must not reach the player.
+    assert.deepEqual(Array.from(options, option => option.title), ['Videa']);
     assert.equal(options[0].quality, 'FHD');
     assert.equal(options[0].language, 'jp');
     const pageCall = calls.find(call => call.url.endsWith('/watch/same/12.5'));
@@ -466,6 +467,31 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.deepEqual(Array.from(options, option => [option.title, option.quality, option.language]), [
       ['Videas', 'HD', 'jp'], ['OK.ru', 'FHD', 'ar']
     ]);
+  });
+
+  test('players-only filtering excludes top-level and nested version downloads', async () => {
+    const watchPage = main('<meta name="csrf-token" content="csrf-downloads">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
+    const payload = JSON.stringify({
+      players: { HD: [{ token: 'player-top', label: 'Videas', lang: 'jp' }] },
+      downloads: { HD: [{ token: 'download-top', label: 'GoFile', lang: 'jp' }] },
+      versions: [
+        { version: 'sub', players: [{ token: 'player-version', label: 'OK.ru', quality: 'FHD', lang: 'jp' }],
+          downloads: [{ token: 'download-version', label: 'Mega', quality: 'FHD', lang: 'jp' }] },
+        { version: 'dub', downloads: [{ token: 'download-array', label: 'GoFile', quality: 'HD', lang: 'ar' }] },
+        { version: 'typed', sources: [
+          { token: 'typed-player', label: 'Videas', type: 'stream', quality: 'HD', lang: 'jp' },
+          { token: 'typed-download', label: 'MediaFire', type: 'download', quality: 'HD', lang: 'jp' }
+        ] }
+      ]
+    });
+    const { plugin } = load(createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage },
+      [base + '/watch/same/12.5/sources']: { body: payload }
+    }));
+    const options = (await plugin.getStreams({ id: 'episode:same/12.5' })).options;
+    assert.deepEqual(Array.from(options, option => option.title), ['Videas', 'OK.ru', 'Videas']);
+    assert.equal(options.some(option => /GoFile|Mega|MediaFire/.test(option.title)), false);
   });
 
   test('concurrent watch sessions keep cookies isolated per episode', async () => {

@@ -91,6 +91,42 @@ test('invalid WatchLinks require provider resolution', () => {
   }
   assert.equal(t.needsProviderResolve({ url: 'https://media.example/video.mp4' }), false);
   assert.equal(t.hasUnusableWatchLinks({ data: { watch_links: [{ url: 'not-a-url' }] } }), true);
+  assert.equal(t.shouldProbeV3ForMissingWatchLinks('/api/anime/show.php', {
+    data: { watch_links: [] }
+  }), true);
+  assert.equal(t.shouldProbeV3ForMissingWatchLinks('/api/anime/show.php', {
+    data: { id: 150, watch_links: [{ id: 771, url: '' }] }
+  }), false);
+  assert.equal(t.shouldProbeV3ForMissingWatchLinks('/api/series/show.php', {
+    data: { watch_links: [] }
+  }), false);
+});
+
+test('anime details and stream options advertise ID-only V3 WatchLinks', async () => {
+  const requests = [];
+  const identity = { ...testIdentity, supportsP256: true };
+  const plugin = loadPlugin(async url => {
+    requests.push(new URL(url).pathname);
+    return apiResponse({
+      id: 150,
+      title_en: 'One Piece Fan Letter',
+      seasons: [],
+      watch_links: [{ id: 771, type: 'direct', url: '', quality: '1080p' }]
+    });
+  }, {
+    nativeBridge: async operation => {
+      assert.equal(operation, 'OSCAR_IDENTITY');
+      return identity;
+    }
+  });
+
+  const details = await plugin.getDetails({ id: 'anime:150' });
+  assert.equal(details.item.hasParentStreams, true);
+
+  const listing = await plugin.getStreams({ id: 'anime:150', mode: 'options' });
+  assert.equal(listing.options.length, 1);
+  assert.equal(listing.options[0].quality, '1080p');
+  assert.deepEqual(requests, ['/api/anime/show.php', '/api/anime/show.php']);
 });
 function loadPlugin(fetchImpl, options = {}) {
   const module = { exports: {} };
@@ -550,7 +586,7 @@ test('getHome bounds request concurrency, preserves catalog order, and isolates 
 });
 
 test('manifest exposes one aggregate search group while preserving ordered Home catalogs', () => {
-  assert.equal(manifest.version, '2.0.21');
+  assert.equal(manifest.version, '2.0.22');
   assert.ok(manifest.capabilities.includes('home'));
   assert.ok(manifest.capabilities.includes('search'));
   assert.deepEqual(manifest.searchGroups, [{

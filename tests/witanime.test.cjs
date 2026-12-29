@@ -78,10 +78,16 @@ function createRoutes(extra = {}) {
 function bootstrap(routes) {
   globalThis.module = { exports: {} };
   globalThis.calls = [];
+  globalThis.routeCounts = {};
   globalThis.fetch = async function (url, options) {
     calls.push({ url, options });
     var value = routes[url];
     if (!value || value.error) throw new Error("Fixture network failure");
+    if (Array.isArray(value.body)) {
+      var index = routeCounts[url] || 0;
+      routeCounts[url] = index + 1;
+      value = Object.assign({}, value, { body: value.body[Math.min(index, value.body.length - 1)] });
+    }
     var status = value.status || 200;
     return {
       status: status, ok: status >= 200 && status < 300, url: value.url || url,
@@ -159,15 +165,15 @@ if (process.argv.includes('--contract') || process.argv.includes('--quickjs')) {
     const { plugin } = load();
     const source = manifest.scrapers[0];
     assert.equal(manifest.apiVersion, 2);
-    assert.equal(source.version, '0.1.3');
+    assert.equal(source.version, '0.1.4');
     assert.equal(source.autoInstall, true);
-    assert.match(code, /VERSION = "0\.1\.3"/);
+    assert.match(code, /VERSION = "0\.1\.4"/);
     assert.deepEqual(Object.keys(plugin).sort(), ['getCatalog','getCatalogFilters','getDetails','getHome','getStreams','resolveStreamOption','search'].sort());
     assert.deepEqual(source.catalogs.filter(row => row.capabilities.includes('home')).map(row => row.id), ids);
     assert.ok(source.catalogs.every(row => !row.discoverCategory));
     const index = JSON.parse(fs.readFileSync(path.join(root, 'official-index.json'), 'utf8'));
     const entry = index.plugins.find(row => row.id === 'witanime');
-    assert.equal(entry.version, '0.1.3');
+    assert.equal(entry.version, '0.1.4');
     assert.equal(entry.autoInstall, true);
   });
 
@@ -376,6 +382,93 @@ test('dynamic filters mirror the real WitAnime controls and encode selected valu
     assert.equal(externalCalls.length, 0);
     assert.equal(calls.filter(call => call.url.endsWith('/stream-source/stream-token')).length, 1);
     assert.equal(calls.filter(call => call.url.endsWith('/stream-source/download-token')).length, 0);
+  });
+
+  test('gate option identity survives rotating source tokens and uses the current session token once', async () => {
+    const embed = 'https://app.videas.com/embed/media/01234567-0123-4567-89ab-0123456789ab/';
+    const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
+    const first = JSON.stringify({ players: { HD: [{ token: 'rotated-token-a', label: 'Videa', version: 'sub', lang: 'jp' }] } });
+    const second = JSON.stringify({ players: { HD: [{ token: 'rotated-token-b', label: 'Videa', version: 'sub', lang: 'jp' }] } });
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage, headers: { 'set-cookie': 'XSRF-TOKEN=csrf-fixture; Path=/, witanime-session=session-fixture; Path=/' } },
+      [base + '/watch/same/12.5/sources']: { body: [first, second] },
+      [base + '/watch/stream-source/rotated-token-b']: { body: JSON.stringify({ gateUrl: '/watch/stream-gate/rotated-token-b' }) },
+      [base + '/watch/stream-gate/rotated-token-b']: { status: 302, headers: { location: embed } }
+    });
+    const { plugin, context, calls } = load(routes);
+    const id = 'episode:same/12.5';
+    const option = (await plugin.getStreams({ id })).options[0];
+    assert.doesNotMatch(option.token, /rotated-token-a|rotated-token-b/);
+    context.__yume_extract_v1 = async raw => {
+      assert.equal(JSON.parse(raw).url, embed);
+      return { streams: [{ url: media + '/master.m3u8', type: 'HLS' }] };
+    };
+    const resolved = await plugin.resolveStreamOption({ id, token: option.token });
+    assert.equal(resolved.streams[0].type, 'hls');
+    assert.equal(calls.filter(call => call.url.endsWith('/watch/same/12.5')).length, 2);
+    assert.equal(calls.filter(call => call.url.endsWith('/stream-source/rotated-token-a')).length, 0);
+    assert.equal(calls.filter(call => call.url.endsWith('/stream-source/rotated-token-b')).length, 1);
+  });
+
+  test('sources parser accepts array and version-group payloads without silently dropping unnamed servers', async () => {
+    const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
+    const payload = JSON.stringify({
+      players: [{ token: 'array-token', host: 'Videas', quality: 'HD', lang: 'jp' }],
+      versions: { dub: { players: [{ token: 'dub-token', provider: 'OK.ru', quality: 'FHD', lang: 'ar' }] } }
+    });
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage },
+      [base + '/watch/same/12.5/sources']: { body: payload }
+    });
+    const { plugin } = load(routes);
+    const options = (await plugin.getStreams({ id: 'episode:same/12.5' })).options;
+    assert.deepEqual(Array.from(options, option => [option.title, option.quality, option.language]), [
+      ['Videas', 'HD', 'jp'], ['OK.ru', 'FHD', 'ar']
+    ]);
+  });
+
+  test('concurrent watch sessions keep cookies isolated per episode', async () => {
+    const page = key => main('<meta name="csrf-token" content="csrf-' + key + '">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/' + key + '/sources\' })"></div>');
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: page('a'), headers: { 'set-cookie': 'session-a=one; Path=/' } },
+      [base + '/watch/another/1']: { body: page('b'), headers: { 'set-cookie': 'session-b=two; Path=/' } },
+      [base + '/watch/a/sources']: { body: JSON.stringify({ players: { HD: [{ token: 'token-a', label: 'Videa' }] } }) },
+      [base + '/watch/b/sources']: { body: JSON.stringify({ players: { HD: [{ token: 'token-b', label: 'Videa' }] } }) }
+    });
+    const { plugin, calls } = load(routes);
+    await Promise.all([
+      plugin.getStreams({ id: 'episode:same/12.5' }),
+      plugin.getStreams({ id: 'episode:another/1' })
+    ]);
+    const sourceCalls = calls.filter(call => call.url.endsWith('/sources'));
+    assert.equal(sourceCalls.length, 2);
+    assert.match(sourceCalls.find(call => call.url.endsWith('/a/sources')).options.headers.Cookie, /session-a=one/);
+    assert.doesNotMatch(sourceCalls.find(call => call.url.endsWith('/a/sources')).options.headers.Cookie, /session-b=two/);
+    assert.match(sourceCalls.find(call => call.url.endsWith('/b/sources')).options.headers.Cookie, /session-b=two/);
+    assert.doesNotMatch(sourceCalls.find(call => call.url.endsWith('/b/sources')).options.headers.Cookie, /session-a=one/);
+  });
+
+  test('ambiguous duplicate gate servers are kept visible but never resolved as another server', async () => {
+    const watchPage = main('<meta name="csrf-token" content="csrf-fixture">' +
+      '<div data-player x-data="watchPlayer({ sourcesUrl: \'/watch/same/12.5/sources\' })"></div>');
+    const payload = JSON.stringify({ players: { HD: [
+      { token: 'duplicate-a', label: 'Videa', lang: 'jp' },
+      { token: 'duplicate-b', label: 'Videa', lang: 'jp' }
+    ] } });
+    const routes = createRoutes({
+      [base + '/watch/same/12.5']: { body: watchPage },
+      [base + '/watch/same/12.5/sources']: { body: payload }
+    });
+    const { plugin } = load(routes);
+    const options = (await plugin.getStreams({ id: 'episode:same/12.5' })).options;
+    assert.deepEqual(Array.from(options, option => option.title), ['Videa (1)', 'Videa (2)']);
+    await assert.rejects(
+      plugin.resolveStreamOption({ id: 'episode:same/12.5', token: options[0].token }),
+      /AMBIGUOUS_OPTION/
+    );
   });
 
   test('network, access denial, empty markup, redirects and HTML masquerading as video are distinguished', async () => {

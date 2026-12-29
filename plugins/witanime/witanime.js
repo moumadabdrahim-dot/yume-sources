@@ -2,7 +2,7 @@
   "use strict";
 
   var ID = "witanime";
-  var VERSION = "0.1.3";
+  var VERSION = "0.1.4";
   var BASE = "https://witanime.site";
   // WitAnime's edge rejects generic/empty clients on non-home routes. This is
   // a normal browser identification header, not an access token or a bypass.
@@ -26,7 +26,6 @@
   // anonymous cookies, then uses the CSRF token from that same page for the
   // sources/gate calls. Keep this jar in memory only; never put cookies or
   // CSRF values in a stream option token.
-  var SESSION_COOKIES = Object.create(null);
   var VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
   var ENTITIES = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
 
@@ -136,12 +135,14 @@
     }
     return false;
   }
-  function cookieHeader() {
-    return Object.keys(SESSION_COOKIES).map(function (key) {
-      return key + "=" + SESSION_COOKIES[key];
+  function cookieHeader(session) {
+    session = session || Object.create(null);
+    return Object.keys(session).map(function (key) {
+      return key + "=" + session[key];
     }).join("; ");
   }
-  function rememberCookies(response) {
+  function rememberCookies(response, session) {
+    session = session || Object.create(null);
     if (!response || !response.headers || typeof response.headers.get !== "function") return;
     var raw = String(response.headers.get("set-cookie") || "");
     if (!raw) return;
@@ -151,24 +152,25 @@
     raw.split(/,\s*(?=[^;,\s]+=)/).forEach(function (part) {
       var pair = String(part).split(";", 1)[0], match = /^\s*([^=\s;]+)=([^;]*)$/.exec(pair);
       if (!match || /[\u0000-\u001f\u007f]/.test(match[2])) return;
-      SESSION_COOKIES[match[1]] = match[2];
+      session[match[1]] = match[2];
     });
   }
   function requestUrl(value) {
     var raw = String(value || "");
     return /^https:\/\//i.test(raw) ? raw : BASE + (raw[0] === "/" ? raw : "/" + raw);
   }
-  async function request(value, options) {
+  async function request(value, options, session) {
     options = options || {};
-    var headers = Object.assign({}, options.headers || {}), cookies = cookieHeader();
+    session = session || Object.create(null);
+    var headers = Object.assign({}, options.headers || {}), cookies = cookieHeader(session);
     var url = requestUrl(value);
     if (cookies && /^https:\/\/witanime\.site(?:\/|$)/i.test(url) && !Object.keys(headers).some(function (key) { return key.toLowerCase() === "cookie"; })) headers.Cookie = cookies;
     var next = Object.assign({}, options, { headers: headers });
     var response = await root.fetch(url, next);
-    rememberCookies(response);
+    rememberCookies(response, session);
     return response;
   }
-  async function readPage(path) {
+  async function readPage(path, session) {
     var response;
     try {
       response = await request(path, {
@@ -183,7 +185,7 @@
           "Sec-Fetch-Site": "same-origin",
           Referer: BASE + "/"
         }, redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
-      });
+      }, session);
     } catch (_) { fail("NETWORK"); }
     if (!response || !response.ok) {
       var status = Number(response && response.status);
@@ -544,7 +546,7 @@
     };
     if (expected[row.type].indexOf(mime) < 0) fail("INVALID_MEDIA_TYPE");
   }
-  async function readWatchPage(path) {
+  async function readWatchPage(path, session) {
     var response;
     try {
       response = await request(path, {
@@ -560,7 +562,7 @@
           Referer: BASE + "/"
         },
         redirect: "manual", timeoutMs: 5500, maxResponseBytes: MAX_BODY
-      });
+      }, session);
     } catch (_) { fail("NETWORK"); }
     if (!response || !response.ok) {
       var status = Number(response && response.status);
@@ -583,25 +585,63 @@
   }
   function parseWatchSourcesPayload(payload) {
     var result = [], seen = Object.create(null);
+    var ambiguousBuckets = Object.create(null);
     function collect(group, kind, defaultVersion) {
-      if (!group || typeof group !== "object" || Array.isArray(group)) return;
-      Object.keys(group).forEach(function (qualityKey) {
-        var rows = Array.isArray(group[qualityKey]) ? group[qualityKey] : [];
-        rows.forEach(function (item) {
-          if (!item || typeof item !== "object") return;
-          var token = clean(item.token, 4096), name = clean(item.label || item.name, 80);
-          if (!token || !name) return;
-          var version = clean(item.version || defaultVersion || "sub", 20) || "sub";
-          var language = clean(item.lang || (version === "dub" ? "ar" : "jp"), 20) || undefined;
-          var quality = clean(qualityKey, 35) || undefined;
-          var key = JSON.stringify(["gate", kind, token, version, language || "", quality || "", name.toLowerCase()]);
-          if (seen[key]) return;
-          seen[key] = true;
-          result.push({
-            mode: "gate", kind: kind, token: token, name: name, quality: quality,
-            language: language, version: version, key: key
+      if (!group || typeof group !== "object") return;
+      function add(item, qualityKey, versionHint) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return;
+        var token = clean(item.token || item.sourceToken, 4096);
+        if (!token) return;
+        var provider = clean(item.provider || item.host || item.server || item.source || item.label || item.name, 80);
+        var explicitId = clean(item.id || item.serverId || item.sourceId || item.providerId, 80);
+        var name = clean(item.label || item.name || provider, 80) || "سيرفر";
+        var version = clean(item.version || item.kind || versionHint || defaultVersion || "sub", 20) || "sub";
+        var language = clean(item.lang || item.language || (version === "dub" ? "ar" : "jp"), 20) || undefined;
+        var quality = clean(item.quality || item.resolution || item.qualityLabel || qualityKey, 35) || undefined;
+        // The service rotates the gate token between otherwise identical
+        // sources responses. Keep the option identity descriptive and stable;
+        // only the current response token is used for stream-source.
+        provider = provider || name;
+        var baseKey = JSON.stringify(["gate", kind, provider.toLowerCase(), version, language || "", quality || ""]);
+        var bucket = ambiguousBuckets[baseKey] || [];
+        if (explicitId) {
+          var explicitKey = JSON.stringify([baseKey, "id", explicitId.toLowerCase()]);
+          if (seen[explicitKey]) return;
+          seen[explicitKey] = true;
+          bucket = [];
+        } else {
+          var occurrence = bucket.length;
+          bucket.forEach(function (previous, index) {
+            previous.ambiguous = true;
+            previous.displayName = previous.name + " (" + (index + 1) + ")";
           });
-        });
+          var key = JSON.stringify([baseKey, "ambiguous", occurrence]);
+          seen[key] = true;
+        }
+        var row = {
+          mode: "gate", kind: kind, token: token, name: name, displayName: name,
+          quality: quality, language: language, version: version,
+          key: explicitId ? JSON.stringify([baseKey, "id", explicitId.toLowerCase()]) : key,
+          ambiguous: false, baseKey: baseKey
+        };
+        if (!explicitId) {
+          bucket.push(row);
+          ambiguousBuckets[baseKey] = bucket;
+          if (bucket.length > 1) {
+            row.ambiguous = true;
+            row.displayName = row.name + " (" + bucket.length + ")";
+          }
+        }
+        result.push(row);
+      }
+      if (Array.isArray(group)) {
+        group.forEach(function (item) { add(item, undefined, defaultVersion); });
+        return;
+      }
+      Object.keys(group).forEach(function (qualityKey) {
+        var value = group[qualityKey];
+        if (Array.isArray(value)) value.forEach(function (item) { add(item, qualityKey, defaultVersion); });
+        else if (value && typeof value === "object") add(value, qualityKey, defaultVersion);
       });
     }
     collect(payload && payload.players, "stream", "sub");
@@ -611,13 +651,24 @@
       Object.keys(versions).forEach(function (version) {
         var group = versions[version];
         if (!group || typeof group !== "object") return;
-        collect(group.players, "stream", version);
+        if (group.players || group.downloads) {
+          collect(group.players, "stream", version);
+          collect(group.downloads, "download", version);
+        } else {
+          collect(group, "stream", version);
+        }
+      });
+    } else if (Array.isArray(versions)) {
+      versions.forEach(function (group) {
+        if (!group || typeof group !== "object") return;
+        var version = clean(group.version || group.name, 20) || "sub";
+        collect(group.players || group.sources || group, "stream", version);
         collect(group.downloads, "download", version);
       });
     }
     return result.slice(0, 32);
   }
-  async function watchGateSources(path, page) {
+  async function watchGateSources(path, page, session) {
     // Reuse the page/CSRF/session that was already fetched by watchSources.
     // Fetching the watch page a second time can rotate the anonymous session
     // or trigger an edge challenge before the sources POST.
@@ -633,7 +684,7 @@
           Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
           "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
         }
-      });
+      }, session);
     } catch (_) { fail("SOURCES_NETWORK"); }
     if (!response || !response.ok) {
       var status = Number(response && response.status);
@@ -652,8 +703,8 @@
     if (/^https:\/\//i.test(raw)) return https(raw);
     return https(raw, BASE);
   }
-  async function resolveGateSource(path, row) {
-    var page = await readWatchPage(path);
+  async function resolveGateSource(path, row, page, session) {
+    page = page || await readWatchPage(path, session);
     var encoded = encodeURIComponent(row.token);
     var sourcePath = "/watch/" + (row.kind === "download" ? "download" : "stream") + "-source/" + encoded;
     var response;
@@ -666,7 +717,7 @@
           Origin: BASE, Referer: BASE + path, "Sec-Fetch-Site": "same-origin",
           "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"
         }
-      });
+      }, session);
     } catch (_) { fail("GATE_NETWORK"); }
     if (!response || !response.ok) {
       var sourceStatus = Number(response && response.status);
@@ -697,7 +748,7 @@
       gateResponse = await request(gateUrl, {
         method: "GET", redirect: "manual", timeoutMs: 7000, maxResponseBytes: 512000,
         headers: gateHeaders
-      });
+      }, session);
     } catch (_) { fail("GATE_NETWORK"); }
     if (!gateResponse || (gateResponse.status < 200 || gateResponse.status >= 400) && gateResponse.status !== 304) {
       var gateStatus = Number(gateResponse && gateResponse.status);
@@ -739,38 +790,39 @@
     }
     return result;
   }
-  async function watchSources(id) {
+  async function watchSources(id, session) {
+    session = session || Object.create(null);
     var target = inputId(id), path = target.watch;
     if (target.type === "movie") {
-      var details = await readPage(target.path);
+      var details = await readPage(target.path, session);
       path = movieWatch(descendants(details.main), target);
     }
     if (!path) fail("WATCH_LINK_UNAVAILABLE");
-    var watchPage = await readWatchPage(path);
+    var watchPage = await readWatchPage(path, session);
     // Current WitAnime uses a CSRF-protected sources manifest. Keep the old
     // direct-player parser as a compatibility fallback for older pages that
     // have no sourcesUrl at all.
     if (watchPage.sourcesUrl) {
       try {
-        var gated = await watchGateSources(path, watchPage);
-        if (gated && gated.rows.length) return { path: path, sources: gated.rows, mode: "gate" };
+        var gated = await watchGateSources(path, watchPage, session);
+        if (gated && gated.rows.length) return { path: path, page: watchPage, session: session, sources: gated.rows, mode: "gate" };
       } catch (error) {
         var directAfterFailure = sources(watchPage.doc);
-        if (directAfterFailure.length) return { path: path, sources: directAfterFailure, mode: "direct" };
+        if (directAfterFailure.length) return { path: path, page: watchPage, session: session, sources: directAfterFailure, mode: "direct" };
         throw error;
       }
     }
     var found = sources(watchPage.doc);
     if (!found.length) fail("PUBLIC_PLAYBACK_SOURCE_UNAVAILABLE");
-    return { path: path, sources: found, mode: "direct" };
+    return { path: path, page: watchPage, session: session, sources: found, mode: "direct" };
   }
   async function getStreams(args) {
     var found = await watchSources(args.id);
     return { options: found.sources.map(function (row, i) {
       return {
-        pluginId: ID, nativeId: args.id, title: row.name || "سيرفر " + (i + 1), quality: row.quality, language: row.language,
+        pluginId: ID, nativeId: args.id, title: row.displayName || row.name || "سيرفر " + (i + 1), quality: row.quality, language: row.language,
         token: JSON.stringify(found.mode === "gate" ?
-          { version: VERSION, id: args.id, mode: "gate", kind: row.kind, token: row.token } :
+          { version: VERSION, id: args.id, mode: "gate", key: row.key, ambiguous: row.ambiguous === true } :
           { version: VERSION, id: args.id, key: row.key })
       };
     }) };
@@ -780,15 +832,18 @@
     if (typeof args.token !== "string" || args.token.length > 8192) fail("INVALID_OPTION");
     try { token = JSON.parse(args.token); } catch (_) { fail("INVALID_OPTION"); }
     if (!token || token.version !== VERSION || token.id !== args.id ||
-      (token.mode === "gate" ? (typeof token.kind !== "string" || typeof token.token !== "string") : typeof token.key !== "string")) fail("INVALID_OPTION");
-    var found = await watchSources(args.id);
+      (token.mode === "gate" ? (typeof token.key !== "string" &&
+        (typeof token.kind !== "string" || typeof token.token !== "string")) : typeof token.key !== "string")) fail("INVALID_OPTION");
+    var found = await watchSources(args.id, Object.create(null));
+    if (token.mode === "gate" && token.ambiguous === true) fail("AMBIGUOUS_OPTION");
     var selected = found.sources.find(function (row) {
-      return token.mode === "gate" ? row.mode === "gate" && row.kind === token.kind && row.token === token.token : row.key === token.key;
+      return token.mode === "gate" ? row.mode === "gate" && (row.key === token.key ||
+        (!token.key && row.kind === token.kind && row.token === token.token)) : row.key === token.key;
     });
     if (!selected) fail("STALE_OPTION");
     var referrer = BASE + found.path;
     if (token.mode === "gate") {
-      var gated = await resolveGateSource(found.path, selected);
+      var gated = await resolveGateSource(found.path, selected, found.page, found.session);
       if (gated.type !== "embed") {
         await verifyMedia(gated, referrer);
         return { streams: [{ pluginId: ID, nativeId: args.id, url: gated.url, type: gated.type, title: selected.name || "WitAnime", quality: gated.quality, language: gated.language, headers: gated.headers, subtitles: [] }] };

@@ -564,13 +564,23 @@
   function supportsV3Details(path) {
     return /^\/api\/(?:movies|episodes|anime|anime\/episodes)\/show\.php$/.test(path);
   }
-  function hasUnusableWatchLinks(envelope) {
+  function watchLinksFromEnvelope(envelope) {
     var data = envelope && envelope.data;
     if (data && data.data) data = data.data;
-    return !!(data && Array.isArray(data.watch_links) && data.watch_links.some(function (link) {
+    return data && Array.isArray(data.watch_links) ? data.watch_links : null;
+  }
+  function hasUnusableWatchLinks(envelope) {
+    var links = watchLinksFromEnvelope(envelope);
+    return !!(links && links.some(function (link) {
       var url = text(link && link.url);
       return !!url && (!isHttpUrl(url) || /\.css/i.test(url));
     }));
+  }
+  function shouldProbeV3ForMissingWatchLinks(path, envelope) {
+    if (hasUnusableWatchLinks(envelope)) return true;
+    if (!/^\/api\/(?:movies|anime)\/show\.php$/.test(path)) return false;
+    var links = watchLinksFromEnvelope(envelope);
+    return !links || links.length === 0;
   }
   async function checkedV3(path, query) {
     var result = await appGetV3(path, query);
@@ -598,10 +608,16 @@
       useV3AsPrimary = true;
       return result;
     }
-    if (hasUnusableWatchLinks(result)) {
-      var modern = await checkedV3(path, query);
-      useV3AsPrimary = true;
-      return modern;
+    if (shouldProbeV3ForMissingWatchLinks(path, result)) {
+      try {
+        var modern = await checkedV3(path, query);
+        useV3AsPrimary = true;
+        return modern;
+      } catch (error2) {
+        // Keep metadata usable when V3 is unavailable. Existing malformed-link
+        // behavior remains strict; only an empty parent-link list falls back.
+        if (hasUnusableWatchLinks(result) || isAuthorizationFailure(error2)) throw error2;
+      }
     }
     return result;
   }
@@ -1089,9 +1105,7 @@
       originalTitle: item.originalTitle, poster: item.poster, backdrop: item.backdrop,
       description: item.description, year: item.year, rating: item.rating,
       genres: item.genres || [], externalIds: item.externalIds,
-      hasParentStreams: Array.isArray(raw.watch_links) && raw.watch_links.some(function (link) {
-        return !!playbackTarget(link);
-      }),
+      hasParentStreams: Array.isArray(raw.watch_links) && raw.watch_links.some(canAdvertiseWatchLink),
       runtime: positiveInt(raw.runtime) || positiveInt(raw.episode_duration) || undefined };
   }
   function qualityOf(value) {
@@ -1228,6 +1242,12 @@
     if (isHttpUrl(url)) return { url: url, source: "url" };
     if (isHttpUrl(deep)) return { url: deep, source: "deep_link-http-fallback" };
     return null;
+  }
+  function canAdvertiseWatchLink(link) {
+    if (playbackTarget(link)) return true;
+    // V3 may intentionally return only a stable WatchLink ID; the final URL
+    // is created by resolve.php when the user selects the source.
+    return canUseV3() && !!resolveLinkId(link) && providerGuardAllows(link);
   }
   function normalizeUrl(base, value) {
     var href = text(value);
@@ -1676,6 +1696,8 @@
       directMedia: directMedia, isGarbageMediaUrl: isGarbageMediaUrl, providerGuardAllows: providerGuardAllows,
       qualityOf: qualityOf,
       needsProviderResolve: needsProviderResolve, hasUnusableWatchLinks: hasUnusableWatchLinks,
+      shouldProbeV3ForMissingWatchLinks: shouldProbeV3ForMissingWatchLinks,
+      canAdvertiseWatchLink: canAdvertiseWatchLink,
       mapMedia: mapMedia, detailsItem: detailsItem, imageUrl: imageUrl, isSeriesMp4: isSeriesMp4,
       externalIdsOf: externalIdsOf,
       getHome: getHome, homeCatalogs: HOME_CATALOGS, getCatalog: getCatalog,

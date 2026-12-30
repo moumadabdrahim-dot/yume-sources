@@ -21,9 +21,7 @@
     { key: "category", label: "القسم", selectors: [".anime-filter-options"], families: ["anime-category"] },
     { key: "genre", label: "التصنيف", selectors: [".anime-filter-options"], families: ["anime-genre"] },
     { key: "animeType", label: "النوع", selectors: [".anime-filter-options"], families: ["anime-type"] },
-    { key: "season", label: "الموسم", selectors: [".anime-filter-options"], families: ["anime-season"] },
-    { key: "englishLetter", label: "الحرف الإنجليزي", selectors: [".e-alphabetical-filter"], families: ["en-anime-letter"] },
-    { key: "arabicLetter", label: "الحرف العربي", selectors: [".a-alphabetical-filter"], families: ["ar-anime-letter"] }
+    { key: "season", label: "الموسم", selectors: [".anime-filter-options"], families: ["anime-season"] }
   ];
   const CATALOGS = {
     // Every home row has a real browse target. Pinned items themselves are a

@@ -14,9 +14,16 @@
   const ARCHIVE = "/episode/";
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_EPISODES = 5000;
+  // Anime4Up exposes independent archive families rather than one generic
+  // "filter" list. Keep the families separate so Yume can present the same
+  // controls as the site: section, genre, type, season and both alphabets.
   const FILTERS = [
-    [[".anime-filter-options"], ["anime-category", "anime-genre", "anime-type", "anime-season"]],
-    [[".e-alphabetical-filter", ".a-alphabetical-filter"], ["en-anime-letter", "ar-anime-letter"]]
+    { key: "category", label: "القسم", selectors: [".anime-filter-options"], families: ["anime-category"] },
+    { key: "genre", label: "التصنيف", selectors: [".anime-filter-options"], families: ["anime-genre"] },
+    { key: "animeType", label: "النوع", selectors: [".anime-filter-options"], families: ["anime-type"] },
+    { key: "season", label: "الموسم", selectors: [".anime-filter-options"], families: ["anime-season"] },
+    { key: "englishLetter", label: "الحرف الإنجليزي", selectors: [".e-alphabetical-filter"], families: ["en-anime-letter"] },
+    { key: "arabicLetter", label: "الحرف العربي", selectors: [".a-alphabetical-filter"], families: ["ar-anime-letter"] }
   ];
   const CATALOGS = {
     // Every home row has a real browse target. Pinned items themselves are a
@@ -234,26 +241,32 @@
     if ((args.type || args.contentType) && (args.type || args.contentType) !== config[0]) fail("CATALOG_TYPE_MISMATCH");
     return config;
   }
-  function filterOptions($, type) {
+  function filterOptions($, type, filter) {
     const options = [];
-    for (const [selectors, families] of FILTERS) {
-      $(selectors.map(selector => selector + " a[href]").join(", ")).each((_, link) => {
+    $(filter.selectors.map(selector => selector + " a[href]").join(", ")).each((_, link) => {
         const value = sitePath(link.attr("href"));
         const name = clean(link.text(), 100);
         const family = value.split("/")[1];
-        if (!name || !families.includes(family) || !/^\/[^/]+\/[^/?]+\/$/.test(value)) return;
+        if (!name || !filter.families.includes(family) || !/^\/[^/]+\/[^/?]+\/$/.test(value)) return;
         if (family === "anime-type" && (type === "movie" || typeFor(name) !== type)) return;
         options.push({ value, label: name });
-      });
-    }
+    });
     return unique(options, option => option.value).slice(0, 500);
   }
-  function selectedFilter(filters, options) {
+  function filterDefinitions($, type) {
+    return FILTERS.map(filter => {
+      const options = filterOptions($, type, filter);
+      return options.length ? { key: filter.key, label: filter.label, kind: "select",
+        required: false, dynamic: true, options } : null;
+    }).filter(Boolean);
+  }
+  function selectedFilter(filters, definitions) {
     const selected = Object.entries(filters || {}).filter(([, value]) => value !== "");
     if (selected.length > 1) fail("FILTER_COMBINATION_UNSUPPORTED");
     if (!selected.length) return undefined;
     const [key, value] = selected[0];
-    if (key !== "route" || !options.some(option => option.value === value)) fail("INVALID_FILTER");
+    const definition = definitions.find(filter => filter.key === key);
+    if (!definition || !definition.options.some(option => option.value === value)) fail("INVALID_FILTER");
     return value;
   }
   function listedItems($, type) {
@@ -343,8 +356,8 @@
     let first = await catalogPath(args.catalogId, config);
     if (Object.values(args.filters || {}).some(value => value !== "")) {
       if (!discover) fail("INVALID_FILTER");
-      const options = filterOptions(await page(first, "FILTERS"), type);
-      first = selectedFilter(args.filters, options);
+      const definitions = filterDefinitions(await page(first, "FILTERS"), type);
+      first = selectedFilter(args.filters, definitions);
     }
     const current = cursorPath(first, args.cursor);
     const $ = await page(current, "CATALOG");
@@ -355,13 +368,10 @@
     const [type, , discover] = config;
     if (!discover) return { catalogId: args.catalogId, filters: [] };
     const path = await catalogPath(args.catalogId, config);
-    const options = filterOptions(await page(path, "FILTERS"), type);
-    if (!options.length) fail("UNRECOGNIZED_FILTERS");
-    selectedFilter(args.selectedFilters, options);
-    // These links select separate WordPress archives. One choice keeps Yume's
-    // Discover UI from combining routes the service never exposed together.
-    return { catalogId: args.catalogId, filters: [{ key: "route", label: "التصفية", kind: "select",
-      required: false, dynamic: true, options }] };
+    const definitions = filterDefinitions(await page(path, "FILTERS"), type);
+    if (!definitions.length) fail("UNRECOGNIZED_FILTERS");
+    selectedFilter(args.selectedFilters, definitions);
+    return { catalogId: args.catalogId, filters: definitions };
   }
   async function search(args) {
     const query = clean(args && args.query, 200);

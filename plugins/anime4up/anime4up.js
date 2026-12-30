@@ -8,6 +8,7 @@
   const ID = "anime4up";
   const BASE = "https://animee4up.com";
   const LIST = "/" + encodeURIComponent("قائمة-الانمي") + "/";
+  const TV = "/anime-type/tv2/";
   const MOVIES = "/anime-type/movie-3/";
   const ARCHIVE = "/episode/";
   const MAX_BODY = 2 * 1024 * 1024;
@@ -17,13 +18,20 @@
     [[".e-alphabetical-filter", ".a-alphabetical-filter"], ["en-anime-letter", "ar-anime-letter"]]
   ];
   const CATALOGS = {
-    "browse-series": ["series", LIST, true], "browse-movies": ["movie", MOVIES, true],
+    // Every home row has a real browse target. Pinned items themselves are a
+    // finite homepage widget, so their expansion falls back to the matching
+    // complete archive instead of showing the same five cards again.
+    "pinned-series": ["series", LIST, true], "pinned-movies": ["movie", MOVIES, true],
     "latest-episodes": ["series", ARCHIVE],
     // The episode archive mixes series and movies on the home page, but its
     // paginated listing is episode-oriented and is not a reliable movie
     // catalog. Anime4Up exposes the complete, newest-first movie listing at
     // this route; use it for both expansion and pagination of the home row.
-    "latest-episode-movies": ["movie", MOVIES]
+    "latest-episode-movies": ["movie", MOVIES, true],
+    "current-season-series": ["series", "", true, "current-season"],
+    "current-season-movies": ["movie", "", true, "current-season"],
+    "latest-series": ["series", TV, true], "latest-movies": ["movie", MOVIES, true],
+    "browse-series": ["series", LIST, true], "browse-movies": ["movie", MOVIES, true]
   };
   const HOME = [
     ["pinned-series", "pinned-movies", /المثبتة|المثبّتة/],
@@ -246,33 +254,83 @@
     return items.filter(item => item.type === type);
   }
 
-  async function getHome() {
-    const $ = await page("/", "HOME");
-    const sections = [];
+  function currentSeasonRoute($) {
+    let heading = "";
     $(".main-widget").each((_, widget) => {
       const title = clean(widget.find(".main-didget-head h1, .main-didget-head h3").first().text(), 140);
-      const group = HOME.find(group => group[2].test(title));
-      if (!group) return;
-      const items = cards(widget.find(".anime-card-themex"));
-      const hasArchive = sitePath(widget.find("a.wa-latest-archive-btn").first().attr("href")) === ARCHIVE;
-      for (const [type, id] of [["series", group[0]], ["movie", group[1]]]) {
-        const filtered = items.filter(item => item.type === type).slice(0, 100);
-        if (filtered.length && !sections.some(section => section.id === id)) {
-          const sectionTitle = type !== "movie" ? title :
-            title.replace(/الحلقات|الأنميات|أنميات/, word => word === "أنميات" ? "أفلام" : "الأفلام");
-          sections.push({ id, title: sectionTitle, items: filtered, hasMore: hasArchive });
-        }
-      }
+      if (!heading && /أنميات\s+موسم/.test(title)) heading = title.replace(/^أحدث\s+أنميات\s+موسم\s*/i, "");
     });
+    let firstSeason = "";
+    let exact = "";
+    $(".anime-filter-options a[href]").each((_, link) => {
+      const value = sitePath(link.attr("href"));
+      if (value.split("/")[1] !== "anime-season") return;
+      const name = clean(link.text(), 100);
+      if (!name || !firstSeason) firstSeason = value;
+      if (heading && name.toLowerCase() === heading.toLowerCase()) exact = value;
+      if (!exact && heading && (heading.includes(name) || name.includes(heading))) exact = value;
+    });
+    return exact || firstSeason || LIST;
+  }
+
+  async function catalogPath(catalogId, config) {
+    return config[3] === "current-season" ? currentSeasonRoute(await page("/", "HOME_ROUTE")) : config[1];
+  }
+
+  async function getHome() {
+    const $ = await page("/", "HOME");
+    const widgets = [];
+    $(".main-widget").each((_, widget) => {
+      const title = clean(widget.find(".main-didget-head h1, .main-didget-head h3").first().text(), 140);
+      const group = HOME.find(row => row[2].test(title));
+      if (group) widgets.push({ group, title, items: cards(widget.find(".anime-card-themex")) });
+    });
+    const sections = [];
+    const seen = new Set();
+    const add = (id, title, items, hasMore = true) => {
+      const filtered = items.filter(item => {
+        if (seen.has(item.nativeId)) return false;
+        seen.add(item.nativeId);
+        return true;
+      }).slice(0, 100);
+      if (filtered.length) sections.push({ id, title, items: filtered, hasMore });
+    };
+    const widget = id => widgets.find(row => row.group[0] === id || row.group[1] === id);
+    const pinned = widget("pinned-series");
+    if (pinned) {
+      add("pinned-series", "الأنميات المثبتة", pinned.items.filter(item => item.type === "series"));
+      add("pinned-movies", "الأفلام المثبتة", pinned.items.filter(item => item.type === "movie"));
+    }
+    const latestEpisodes = widget("latest-episodes");
+    // A movie appearing in the episode widget is not an episode catalog item;
+    // it is handled once by the dedicated movie listing below.
+    if (latestEpisodes) add("latest-episodes", "أخر الحلقات المضافة",
+      latestEpisodes.items.filter(item => item.type === "series"));
+    const season = widget("current-season-series");
+    if (season) {
+      add("current-season-series", season.title, season.items.filter(item => item.type === "series"));
+      add("current-season-movies", season.title.replace(/أنميات/, "أفلام"),
+        season.items.filter(item => item.type === "movie"));
+    }
+    // The source homepage has no separate movie widget and can repeat a movie
+    // in several sections. Build this row from the canonical movie archive and
+    // deduplicate it against the rows already emitted above.
+    try {
+      const movie$ = await page(MOVIES, "HOME_MOVIES");
+      add("latest-episode-movies", "أحدث الأفلام المضافة", listedItems(movie$, "movie"), true);
+    } catch (_) {}
+    const latest = widget("latest-series");
+    if (latest) add("latest-series", "أحدث الأنميات", latest.items.filter(item => item.type === "series"));
     if (!sections.length) fail("UNRECOGNIZED_HOME");
     return { sections };
   }
   async function getCatalog(args) {
-    const [type, defaultPath, discover] = catalogConfig(args);
-    let first = defaultPath;
+    const config = catalogConfig(args);
+    const [type, , discover] = config;
+    let first = await catalogPath(args.catalogId, config);
     if (Object.values(args.filters || {}).some(value => value !== "")) {
       if (!discover) fail("INVALID_FILTER");
-      const options = filterOptions(await page(defaultPath, "FILTERS"), type);
+      const options = filterOptions(await page(first, "FILTERS"), type);
       first = selectedFilter(args.filters, options);
     }
     const current = cursorPath(first, args.cursor);
@@ -280,8 +338,10 @@
     return { catalogId: args.catalogId, items: listedItems($, type), page: nextPage($, first, current) };
   }
   async function getCatalogFilters(args) {
-    const [type, path, discover] = catalogConfig(args);
+    const config = catalogConfig(args);
+    const [type, , discover] = config;
     if (!discover) return { catalogId: args.catalogId, filters: [] };
+    const path = await catalogPath(args.catalogId, config);
     const options = filterOptions(await page(path, "FILTERS"), type);
     if (!options.length) fail("UNRECOGNIZED_FILTERS");
     selectedFilter(args.selectedFilters, options);

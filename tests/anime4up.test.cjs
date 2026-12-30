@@ -143,7 +143,7 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.1.1');
+  assert.equal(manifest.version, '0.2.0');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
@@ -154,20 +154,42 @@ test('stable v2 manifest is included in the official index', () => {
   assert.equal(configured.plugins.some(plugin => plugin.id === 'anime4up'), true);
 });
 
-test('home keeps source order and stable title identities, and deduplicates by newest episode', async () => {
-  const { api } = load({ '/': widget('الأنميات المثبتة', card('tv-work', 'TV')) +
-    widget('أخر الحلقات المضافة', card('tv-work', 'TV', 'Show', 'الحلقة 10') +
-      card('film-work', 'Movie', 'Film', 'الحلقة 1') + card('tv-work', 'TV', 'Show', 'الحلقة ١٢٫٥')) +
-    widget('أحدث أنميات موسم خريف 2026', card('ova-work', 'OVA')) });
+test('home builds independent rows and removes repeated titles globally', async () => {
+  const { api } = load({
+    '/': widget('الأنميات المثبتة', card('tv-work', 'TV')) +
+      widget('أخر الحلقات المضافة', card('tv-work', 'TV', 'Show', 'الحلقة 10') +
+        card('tv-latest', 'TV', 'Latest Show', 'الحلقة ١٢٫٥') +
+        card('film-work', 'Movie', 'Film', 'الحلقة 1')) +
+      widget('أحدث أنميات موسم خريف 2026', card('ova-work', 'OVA') + card('film-work', 'Movie', 'Film')),
+    [movieList]: grid(card('film-work', 'Movie', 'Film') + card('film-new', 'Movie', 'New Film'))
+  });
   const result = asJson(await api.getHome());
   assert.deepEqual(result.sections.map(section => section.id),
-    ['pinned-series', 'latest-episodes', 'latest-episode-movies', 'current-season-series']);
+    ['pinned-series', 'latest-episodes', 'current-season-series', 'current-season-movies', 'latest-episode-movies']);
   const item = result.sections[1].items[0];
-  assert.equal(item.nativeId, result.sections[0].items[0].nativeId);
+  assert.equal(item.nativeId, 'series:tv-latest');
   assert.equal(item.poster, base + '/poster.jpg');
   assert.deepEqual(item.badges, [{ kind: 'episode', text: 'الحلقة 12.5' }]);
-  assert.equal(result.sections[2].items[0].type, 'movie');
-  assert.equal(result.sections[3].items[0].type, 'series');
+  assert.equal(result.sections[2].items[0].type, 'series');
+  assert.equal(result.sections[3].items[0].type, 'movie');
+  const ids = result.sections.flatMap(section => section.items.map(row => row.nativeId));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('current-season and archive-backed home rows resolve real browse routes', async () => {
+  const { api, calls } = load({
+    '/': widget('أحدث أنميات موسم خريف 2026', card('season-work', 'TV')) +
+      '<div class="anime-filter-options"><a href="/anime-season/autumn-2026/">خريف 2026</a></div>',
+    '/anime-season/autumn-2026/': grid(card('season-work', 'TV')),
+    '/anime-type/tv2/': grid(card('latest-work', 'TV')),
+    [movieList]: grid(card('latest-film', 'Movie')),
+    [list]: filterHtml
+  });
+  const season = await api.getCatalog({ catalogId: 'current-season-series', type: 'series' });
+  assert.equal(season.items[0].nativeId, 'series:season-work');
+  const latest = await api.getCatalog({ catalogId: 'latest-series', type: 'series' });
+  assert.equal(latest.items[0].nativeId, 'series:latest-work');
+  assert.ok(calls.includes('/anime-season/autumn-2026/'));
 });
 
 test('filters come from the site and independent filters cannot silently combine', async () => {
@@ -211,7 +233,7 @@ test('pagination accepts only server cursors for the same catalog or search', as
 });
 
 test('latest added movies use the movie listing and preserve pagination', async () => {
-  const next = movieList + 'page/2/';
+  const next = movieList + '?page=2';
   const { api, calls } = load({
     [movieList]: grid(card('film-a', 'Movie', 'Film A'), next),
     [next]: grid(card('film-b', 'Movie', 'Film B'))

@@ -257,7 +257,8 @@
     return FILTERS.map(filter => {
       const options = filterOptions($, type, filter);
       return options.length ? { key: filter.key, label: filter.label, kind: "select",
-        required: false, dynamic: true, options } : null;
+        required: false, dynamic: true, options,
+        discoverPresentation: { role: "exclusive" } } : null;
     }).filter(Boolean);
   }
   function selectedFilter(filters, definitions) {

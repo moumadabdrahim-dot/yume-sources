@@ -42,9 +42,19 @@
   ];
   const EMBED_HOSTS = [
     "ok.ru", "odnoklassniki.ru", "vk.com", "vk.ru", "vkvideo.ru", "uqload.com", "uqload.to", "uqload.vc",
-    "playmogo.com", "4b.zby630s.shop", "megamax.me", "share4max.com", "mega.nz", "mega.co.nz",
+    "playmogo.com", "myvidplay.com", "4b.zby630s.shop", "megamax.me", "share4max.com", "mega.nz", "mega.co.nz",
     "voe.sx", "mp4upload.com", "doodstream.com", "dood.to", "dood.watch", "dood.so",
-    "dood.wf", "dood.pm", "dood.yt", "dood.la", "dood.li", "dood.ws"
+    "dood.wf", "dood.pm", "dood.yt", "dood.la", "dood.li", "dood.ws", "dsvplay.com", "ds2play.com",
+    "doply.net", "streamwish.to", "streamwish.fun", "wishembed.pro", "wishfast.top", "dwish.pro",
+    "embedwish.com", "strwish.com", "vidhidepro.com", "filelions.to", "vidlions.to", "morencius.com",
+    "earnvids.com", "vibuxer.com", "streamhg.com", "hgcloud.com", "hanerix.com", "upns.one", "uns.bio",
+    "upnshare.com", "strp2p.site", "p2pstream.vip", "rpmplay.me", "rpmshare.com", "byse.sx",
+    "byseqekaho.com", "byseraguci.com", "bysezejataos.com", "lulustream.com", "luluvdo.com",
+    "videoland.sbs", "updown.icu", "okstream.online", "streamtape.com", "shavetape.com", "lolololu.website",
+    "tuktuk.upns.one", "mixdrop.ag", "firestream.to", "vidaraa.cc", "yonaplay.net", "dotplay.net",
+    "app.videas.com", "videa.hu", "www.mediafire.com", "mediafire.com", "pixeldrain.com", "4shared.com",
+    "www.4shared.com", "gofile.io", "workupload.com", "vikingfile.com", "vik1ngfile.com", "anime4up2.com",
+    "anime4up3.com", "animee4up.com"
   ];
   const MEDIA = { hls: "hls", dash: "dash", mp4: "mp4" };
 
@@ -551,15 +561,17 @@
       title: row.title, quality: row.quality || undefined, provider: "Anime4Up",
       token: JSON.stringify({ id: args.id, episode: result.episode.value, key: row.key, watchId: row.watchId }) })) };
   }
-  function streamRows(payload, row, id) {
+  function streamRows(payload, row, id, includeCookies) {
     const streams = payload && Array.isArray(payload.streams) ? payload.streams.slice(0, 40) : [];
     return streams.flatMap(source => {
       const type = clean(source && source.type, 20).toLowerCase();
       if (!Object.hasOwn(MEDIA, type) || !secureUrl(source.url)) return [];
       const headers = {};
       for (const [name, value] of Object.entries(source.headers || {})) {
-        if (/^(user-agent|accept|accept-language|origin|referer)$/i.test(name) &&
-            typeof value === "string" && value.length <= 8192 && !/[\r\n]/.test(value)) headers[name] = value;
+        if (/^(user-agent|accept|accept-language|origin|referer)$/i.test(name) ||
+            (includeCookies && /^cookie$/i.test(name))) {
+          if (typeof value === "string" && value.length <= 8192 && !/[\r\n]/.test(value)) headers[name] = value;
+        }
       }
       const subtitles = (Array.isArray(source.subtitles) ? source.subtitles : []).slice(0, 32).flatMap(subtitle => {
         if (!subtitle || !secureUrl(subtitle.url)) return [];
@@ -571,6 +583,350 @@
         language: clean(source.language, 25) || undefined, headers, subtitles }];
     });
   }
+
+  function urlHost(value) {
+    const match = /^https:\/\/([^/?#]+)/i.exec(value || "");
+    return match ? match[1].toLowerCase() : "";
+  }
+  function urlOrigin(value) {
+    const match = /^https:\/\/([^/?#]+)/i.exec(value || "");
+    return match ? "https://" + match[1] : "";
+  }
+  function absoluteMedia(raw, base) {
+    const value = decodeEscaped(raw);
+    if (!value) return "";
+    if (/^https:\/\//i.test(value)) return secureUrl(value);
+    if (value.startsWith("//")) return secureUrl("https:" + value);
+    const origin = urlOrigin(base);
+    if (!origin) return "";
+    if (value.startsWith("/")) return secureUrl(origin + value);
+    const prefix = (base || "").replace(/[?#].*$/, "").replace(/\/[^/]*$/, "/");
+    return secureUrl(prefix + value) || secureUrl(origin + "/" + value);
+  }
+  function decodeEscaped(value) {
+    return typeof value === "string" ? value.trim()
+      .replace(/\\\//g, "/").replace(/\\u0026/gi, "&").replace(/&amp;/gi, "&") : "";
+  }
+  function base64Text(value) {
+    try {
+      const decoder = root.atob;
+      if (typeof decoder !== "function") return "";
+      const binary = decoder(value.replace(/\s+/g, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return typeof root.TextDecoder === "function" ? new root.TextDecoder().decode(bytes) : binary;
+    } catch (_) { return ""; }
+  }
+  function qualityText(value, fallback) {
+    const text = clean(value, 40) || clean(fallback, 40);
+    const match = /(?:2160|1440|1080|720|480|360|240)\s*[pP]?/i.exec(text);
+    return match ? match[0].replace(/\s+/g, "") : text || undefined;
+  }
+  function source(url, type, title, quality, headers, subtitles) {
+    const target = secureUrl(url);
+    if (!target || !Object.values(MEDIA).includes(type)) return null;
+    return { url: target, type, title, quality: qualityText(quality), headers: headers || {}, subtitles: subtitles || [] };
+  }
+  function payloadOf(sources) {
+    const seen = new Set();
+    const streams = (sources || []).filter(Boolean).filter(item => {
+      if (seen.has(item.url)) return false;
+      seen.add(item.url);
+      return true;
+    });
+    return streams.length ? { streams } : null;
+  }
+  async function externalRequest(url, options) {
+    const target = secureUrl(url);
+    if (!target) return null;
+    const opts = options || {};
+    try {
+      const response = await root.fetch(target, {
+        method: opts.method || "GET", redirect: "manual", timeoutMs: opts.timeoutMs || 12000,
+        maxResponseBytes: opts.maxResponseBytes || 4 * 1024 * 1024,
+        headers: opts.headers || {}, body: opts.body
+      });
+      if (!response || !response.ok) return null;
+      const finalUrl = secureUrl(response.url || target);
+      if (!finalUrl) return null;
+      const text = await response.text();
+      return typeof text === "string" ? { text, url: finalUrl, headers: response.headers } : null;
+    } catch (_) { return null; }
+  }
+  async function hlsSources(url, referrer, title, quality, subtitles) {
+    const target = secureUrl(url);
+    if (!target) return null;
+    const origin = urlOrigin(target);
+    const headers = { "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/137.0.0.0 Mobile Safari/537.36" };
+    if (referrer) headers.Referer = referrer;
+    if (origin) headers.Origin = origin;
+    const response = await externalRequest(target, { headers, maxResponseBytes: 4 * 1024 * 1024 });
+    if (!response) return payloadOf([source(target, "hls", title, quality, headers, subtitles)]);
+    const lines = response.text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const variants = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!/^#EXT-X-STREAM-INF:/i.test(lines[i])) continue;
+      const resolution = /RESOLUTION=\d+x(\d+)/i.exec(lines[i]);
+      const next = lines.slice(i + 1).find(line => line && !line.startsWith("#"));
+      if (next) variants.push(source(absoluteMedia(next, target), "hls", title,
+        resolution ? resolution[1] + "p" : quality, headers, subtitles));
+    }
+    return payloadOf(variants.length ? variants : [source(target, "hls", title, quality, headers, subtitles)]);
+  }
+  async function extractVnx(target, referrer) {
+    const response = await externalRequest(target, { headers: { Referer: referrer || target } });
+    if (!response) return null;
+    const subtitles = Array.from(response.text.matchAll(/["']file["']\s*:\s*["']([^"']+\.vtt[^"']*)["']/gi))
+      .map(match => ({ url: absoluteMedia(match[1], response.url), language: "ar", name: "Arabic" }))
+      .filter(item => item.url);
+    const match = /let\s+streamUrl\s*=\s*["']([^"']+)["']/i.exec(response.text);
+    const streamUrl = match && absoluteMedia(match[1], response.url);
+    if (!streamUrl) return null;
+    return streamUrl.includes(".m3u8") || streamUrl.includes(".txt")
+      ? hlsSources(streamUrl, response.url, "Anime4Up", undefined, subtitles)
+      : payloadOf([source(streamUrl, "mp4", "Anime4Up", undefined, { Referer: response.url }, subtitles)]);
+  }
+  async function extractDood(target, referrer) {
+    const host = urlOrigin(target);
+    const id = /\/(?:e|d)\/([A-Za-z0-9]+)/i.exec(target);
+    if (!host || !id) return null;
+    const page = await externalRequest(host + "/e/" + id[1], { headers: { Referer: referrer || host + "/" } });
+    if (!page) return null;
+    const pass = /\/pass_md5\/[A-Za-z0-9/?=_-]+/i.exec(page.text);
+    if (!pass) return null;
+    const activeOrigin = urlOrigin(page.url) || host;
+    const token = pass[0].split("/").pop();
+    const base = await externalRequest(activeOrigin + pass[0], {
+      headers: { Referer: page.url, "X-Requested-With": "XMLHttpRequest" }
+    });
+    if (!base || !/^https:\/\//i.test(base.text.trim())) return null;
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let suffix = "";
+    for (let i = 0; i < 10; i++) suffix += alphabet.charAt((Date.now() + i * 31) % alphabet.length);
+    const finalUrl = base.text.trim() + suffix + "?token=" + encodeURIComponent(token) + "&expiry=" + Date.now();
+    return payloadOf([source(finalUrl, "mp4", "DoodStream", "720p", { Referer: activeOrigin + "/" })]);
+  }
+  async function extractGenericPage(target, referrer, title) {
+    const response = await externalRequest(target, { headers: { Referer: referrer || target } });
+    if (!response) return null;
+    const html = decodeEscaped(response.text);
+    const pageOrigin = urlOrigin(response.url) || urlOrigin(target);
+    const headers = { Referer: pageOrigin + "/" };
+    const hls = Array.from(html.matchAll(/https?:\/\/[^\s"'<>\\]+\.(?:m3u8|txt)(?:\?[^\s"'<>\\]*)?/gi))
+      .map(match => match[0]).filter(url => /(?:\.m3u8|\/hls\d*\/|\/master\.)/i.test(url));
+    if (hls.length) return hlsSources(hls[0], response.url, title, undefined);
+    const mp4 = /(?:["'](?:file|src)["']?\s*[:=]\s*["']|player\.src\(\s*\{[^}]*src\s*:\s*["'])((?:https?:)?\/\/[^"']+\.mp4[^"']*)/i.exec(html);
+    if (mp4) return payloadOf([source(absoluteMedia(mp4[1], response.url), "mp4", title, "720p", headers)]);
+    const raw = /MDCore\.wurl\s*=\s*["']([^"']+)["']/i.exec(html);
+    if (raw) return payloadOf([source(absoluteMedia(raw[1], response.url), "mp4", title, "720p", headers)]);
+    return null;
+  }
+  async function extractVoe(target, referrer) {
+    const response = await externalRequest(/\/e\//i.test(target) ? target : target.replace(/\/([^/?#]+)(?:\?.*)?$/, "/e/$1"),
+      { headers: { Referer: referrer || urlOrigin(target) + "/" } });
+    if (!response) return null;
+    const raw = /<script[^>]*type=["']application\/json["'][^>]*>\s*\[\s*"([^"]+)"/i.exec(response.text);
+    if (raw) {
+      let value = raw[1];
+      for (const marker of ["@$", "^^", "~@", "%?", "*~", "!!", "#&"]) value = value.split(marker).join("");
+      const rot = value.replace(/[A-Za-z]/g, char => {
+        const code = char.charCodeAt(0), base = code < 91 ? 65 : 97;
+        return String.fromCharCode(base + (code - base + 13) % 26);
+      });
+      const step1 = base64Text(rot);
+      const shifted = Array.from(step1, char => String.fromCharCode(char.charCodeAt(0) - 3)).join("").split("").reverse().join("");
+      const decoded = base64Text(shifted);
+      try {
+        const item = JSON.parse(decoded);
+        const hls = secureUrl(item.source);
+        const mp4 = secureUrl(item.direct_access_url);
+        if (hls) return hlsSources(hls, response.url, "VOE", undefined);
+        if (mp4) return payloadOf([source(mp4, "mp4", "VOE", "720p", { Referer: urlOrigin(response.url) + "/" })]);
+      } catch (_) {}
+    }
+    const hls = /["']hls["']\s*:\s*["']([^"']+)["']/i.exec(response.text);
+    return hls ? hlsSources(absoluteMedia(hls[1], response.url), response.url, "VOE") : null;
+  }
+  async function extractStreamTape(target, referrer) {
+    const origin = urlOrigin(target);
+    const code = /\/(?:e|v)\/([A-Za-z0-9_-]+)/i.exec(target);
+    if (!origin || !code) return null;
+    const response = await externalRequest(origin + "/e/" + code[1] + "/", { headers: { Referer: referrer || origin + "/" } });
+    if (!response) return null;
+    const match = /getElementById\(['"](?:robot|ideoo)link['"]\)\.innerHTML\s*=\s*['"]([^'"]+)['"]\s*\+\s*\(?['"]([^'"]+)['"]\)?(?:\.substring\((\d+)\))?/i.exec(response.text);
+    if (!match) return null;
+    let tail = match[2];
+    const cut = Number(match[3]);
+    if (Number.isInteger(cut) && cut >= 0 && cut <= tail.length) tail = tail.slice(cut);
+    let finalUrl = match[1] + tail;
+    if (finalUrl.startsWith("//")) finalUrl = "https:" + finalUrl;
+    if (!finalUrl.includes("&stream=")) finalUrl += "&stream=1";
+    return payloadOf([source(finalUrl, "mp4", "StreamTape", "720p", { Referer: origin + "/e/" + code[1] + "/" })]);
+  }
+  async function extractVk(target) {
+    const response = await externalRequest(target, { headers: { Referer: "https://vk.ru/" } });
+    if (!response) return null;
+    const variants = [];
+    for (const [field, quality] of [["url1080", "1080p"], ["url720", "720p"], ["url480", "480p"], ["url360", "360p"]]) {
+      const match = new RegExp('"' + field + '\\s*"?\\s*:\\s*"([^"]+)"', "i").exec(decodeEscaped(response.text));
+      if (match) variants.push(source(match[1], "mp4", "VK Video", quality, { Referer: "https://vk.ru/" }));
+    }
+    return payloadOf(variants);
+  }
+  async function extractMediaFire(target) {
+    if (/\.(zip|rar|7z)(?:$|\?)/i.test(target)) return null;
+    const response = await externalRequest(target, {});
+    if (!response) return null;
+    const scrambled = /data-scrambled-url=["']([^"']+)["']/i.exec(response.text);
+    const decoded = scrambled && base64Text(scrambled[1]).trim();
+    const direct = secureUrl(decoded) || ((/href=["'](https?:\/\/download\d*\.mediafire\.com\/[^"']+)["']/i.exec(response.text) || [])[1]);
+    return direct ? payloadOf([source(direct, "mp4", "MediaFire", "1080p", { Referer: "https://www.mediafire.com/" })]) : null;
+  }
+  async function extractPixelDrain(target) {
+    const match = /pixeldrain\.[^/]+\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/i.exec(target);
+    if (!match) return null;
+    const origin = urlOrigin(target) || "https://pixeldrain.com";
+    return payloadOf([source(origin + "/api/file/" + match[1], "mp4", "PixelDrain", "1080p", { Referer: origin + "/" })]);
+  }
+  async function extractFourShared(target) {
+    const match = /4shared\.[^/]+\/(?:web\/embed\/file|embed|video|file|s)\/([A-Za-z0-9_-]+)/i.exec(target);
+    if (!match) return null;
+    const embed = "https://www.4shared.com/web/embed/file/" + match[1];
+    const response = await externalRequest(embed, {});
+    if (!response) return null;
+    const direct = ((/<video[^>]+(?:src|data-src)=["']([^"']+)["']/i.exec(response.text) || [])[1]) ||
+      ((/https?:\/\/dc\d+\.4shared\.com\/[^\s"'<>]+\.mp4[^\s"'<>]*/i.exec(response.text) || [])[0]);
+    return direct ? payloadOf([source(absoluteMedia(direct, embed), "mp4", "4Shared", "720p", { Referer: embed })]) : null;
+  }
+  async function extractGoFile(target) {
+    const contentId = target.replace(/\/$/, "").split("/").pop().split("?")[0];
+    if (!contentId) return null;
+    const account = await externalRequest("https://api.gofile.io/accounts", { method: "POST", headers: { "User-Agent": "Mozilla/5.0" }, body: "" });
+    if (!account) return null;
+    let token;
+    try { token = JSON.parse(account.text).data.token; } catch (_) { return null; }
+    if (typeof token !== "string" || !token) return null;
+    const content = await externalRequest("https://api.gofile.io/contents/" + encodeURIComponent(contentId) + "?wt=4fd6sg89d7s6", {
+      headers: { Authorization: "Bearer " + token, "X-Website-Token": "4fd6sg89d7s6" }
+    });
+    if (!content) return null;
+    let children;
+    try { children = JSON.parse(content.text).data.children; } catch (_) { return null; }
+    const variants = [];
+    for (const item of Object.values(children || {})) {
+      if (!item || typeof item.link !== "string" || /\.(zip|rar|7z)(?:$|\?)/i.test(item.name || "")) continue;
+      variants.push(source(item.link, "mp4", "GoFile", "1080p", { Referer: "https://gofile.io/", Cookie: "accountToken=" + token }));
+    }
+    return payloadOf(variants);
+  }
+  async function extractFireStream(target, referrer) {
+    const match = /\/(?:e|d|v)\/([A-Za-z0-9_-]+)/i.exec(target);
+    if (!match) return null;
+    const origin = urlOrigin(target);
+    const response = await externalRequest(origin + "/e/" + match[1], { headers: { Referer: referrer || origin + "/" } });
+    if (!response) return null;
+    const blob = (/<script[^>]*id=["']token-blob["'][^>]*>([\s\S]*?)<\/script>/i.exec(response.text) || [])[1];
+    if (!blob) return null;
+    const resolved = await externalRequest(origin + "/api/videos/" + match[1] + "/resolve", {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", Referer: response.url, Origin: origin },
+      body: JSON.stringify({ blob: blob.trim() })
+    });
+    if (!resolved) return null;
+    try {
+      const json = JSON.parse(resolved.text);
+      const variants = [];
+      for (const [key, quality] of [["signedVideoUrl", "1080p"], ["signedVideoSdUrl", "480p"]]) {
+        const link = secureUrl(json[key]);
+        if (link) variants.push(link.includes(".m3u8") ? source(link, "hls", "FireStream", quality, { Referer: origin + "/" }) : source(link, "mp4", "FireStream", quality, { Referer: origin + "/" }));
+      }
+      return payloadOf(variants);
+    } catch (_) { return null; }
+  }
+  async function extractVidara(target, referrer) {
+    const match = /\/(?:e|d|v)\/([A-Za-z0-9_-]+)/i.exec(target);
+    if (!match) return null;
+    const origin = urlOrigin(target), code = match[1];
+    const response = await externalRequest(origin + "/api/stream", {
+      method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", Referer: referrer || origin + "/e/" + code, Origin: origin },
+      body: JSON.stringify({ filecode: code, device: "web", codecs: [] })
+    });
+    if (!response) return null;
+    try {
+      const json = JSON.parse(response.text), link = secureUrl(json.streaming_url);
+      if (!link) return null;
+      return link.includes(".m3u8") ? hlsSources(link, origin + "/", "Vidara") : payloadOf([source(link, "mp4", "Vidara", qualityText(json.title), { Referer: origin + "/" })]);
+    } catch (_) { return null; }
+  }
+  async function extractMegabox(target, referrer, bridge, depth) {
+    if ((depth || 0) > 1) return null;
+    const page = await externalRequest(target, { headers: { Referer: referrer || target } });
+    if (!page) return null;
+    const raw = (/<script[^>]*data-page=["']app["'][^>]*>([\s\S]*?)<\/script>/i.exec(page.text) || [])[1] ||
+      ((/<[^>]+id=["']app["'][^>]+data-page=["']([^"']+)["']/i.exec(page.text) || [])[1]);
+    if (!raw) return null;
+    let version;
+    try { version = JSON.parse(raw.replace(/&quot;/g, '"')).version; } catch (_) { return null; }
+    const partial = await externalRequest(target, { headers: {
+      "X-Inertia": "true", "X-Inertia-Partial-Component": "files/mirror/video", "X-Inertia-Partial-Data": "streams",
+      "X-Inertia-Version": version || "", "X-Requested-With": "XMLHttpRequest", Referer: target
+    }});
+    if (!partial) return null;
+    let data;
+    try { data = JSON.parse(partial.text).props.streams.data; } catch (_) { return null; }
+    const mirrors = [];
+    for (const quality of Array.isArray(data) ? data : []) {
+      const resolution = quality && (quality.resolution || quality.label || "");
+      const q = qualityText(resolution);
+      for (const mirror of (quality && Array.isArray(quality.mirrors) ? quality.mirrors : [])) {
+        const link = secureUrl(mirror && mirror.link);
+        if (!link) continue;
+        let result = typeof bridge === "function" ? await bridge(link, target) : null;
+        if (!result || !Array.isArray(result.streams) || !result.streams.length) result = await cloudstreamFallback(link, target, bridge, (depth || 0) + 1);
+        if (result && Array.isArray(result.streams)) {
+          for (const item of result.streams) if (!item.quality) item.quality = q;
+          mirrors.push(...result.streams);
+        }
+      }
+    }
+    return payloadOf(mirrors);
+  }
+  async function cloudstreamFallback(target, referrer, bridge, depth) {
+    const host = urlHost(target);
+    const path = target.split("?")[0].toLowerCase();
+    if (/\.(m3u8|mpd|mp4)$/i.test(path)) {
+      const type = /\.mpd$/i.test(path) ? "dash" : /\.mp4$/i.test(path) ? "mp4" : "hls";
+      return payloadOf([source(target, type, "Anime4Up", undefined, referrer ? { Referer: referrer } : {})]);
+    }
+    if (host.includes("megamax") || host.includes("share4max")) return extractMegabox(target, referrer, bridge, depth);
+    if (host.includes("dood") || host.includes("dsvplay") || host.includes("ds2play") || host.includes("doply") || host.includes("playmogo") || host.includes("myvidplay")) return extractDood(target, referrer);
+    if (host.includes("voe.")) return extractVoe(target, referrer);
+    if (host.includes("streamtape") || host.includes("shavetape")) return extractStreamTape(target, referrer);
+    if (host.includes("vk.") || host.includes("vkvideo") || host.includes("odnoklassniki") || host === "ok.ru") return extractVk(target);
+    if (host.includes("mediafire")) return extractMediaFire(target);
+    if (host.includes("pixeldrain")) return extractPixelDrain(target);
+    if (host.includes("4shared")) return extractFourShared(target);
+    if (host.includes("gofile")) return extractGoFile(target);
+    if (host.includes("firestream")) return extractFireStream(target, referrer);
+    if (host.includes("vidara")) return extractVidara(target, referrer);
+    if (host.includes("mp4upload")) return extractGenericPage(target, referrer, "Mp4Upload");
+    if (host.includes("mixdrop")) return extractGenericPage(target, referrer, "MixDrop");
+    if (host.includes("streamwish") || host.includes("wish") || host.includes("vidhide") || host.includes("filelions") ||
+        host.includes("morencius") || host.includes("earnvids") || host.includes("vibuxer") || host.includes("streamhg") ||
+        host.includes("hgcloud") || host.includes("hanerix") || host.includes("lulu") || host.includes("videoland") ||
+        host.includes("updown") || host.includes("okstream") || host.includes("upstream") || host.includes("tuktuk") ||
+        host.includes("lolololu") || host.includes("dotplay") || host.includes("videa")) {
+      return extractGenericPage(target, referrer, host.split(".")[0]);
+    }
+    return extractVnx(target, referrer);
+  }
+  async function invokeCentral(url, referrer) {
+    if (typeof root.__yume_extract_v1 !== "function") return null;
+    try {
+      const raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: ID, url, referrer,
+        timeoutMs: 18000, perAttemptTimeoutMs: 6000 }));
+      return typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch (_) { return null; }
+  }
   async function resolveStreamOption(args) {
     const id = args && args.id;
     readId(id);
@@ -578,20 +934,18 @@
     try { token = typeof args.token === "string" && args.token.length <= 1024 ? JSON.parse(args.token) : null; }
     catch (_) { fail("INVALID_OPTION"); }
     if (!token || token.id !== id || typeof token.key !== "string" || readId(token.episode).kind !== "episode") fail("INVALID_OPTION");
-    if (typeof root.__yume_extract_v1 !== "function") fail("EXTRACTOR_UNAVAILABLE");
     const result = await watch(id);
     if (token.episode !== result.episode.value) fail("STALE_OPTION");
     const matches = result.rows.filter(row => row.key === token.key);
     if (matches.length !== 1) fail(matches.length ? "AMBIGUOUS_WATCH_OPTIONS" : "STALE_OPTION");
     const row = matches[0];
     const target = await requestWatchMedia(result, row);
-    let payload;
-    try {
-      const raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: ID, url: target,
-        referrer: result.pageUrl, timeoutMs: 18000, perAttemptTimeoutMs: 6000 }));
-      payload = typeof raw === "string" ? JSON.parse(raw) : raw;
-    } catch (_) { fail("EXTRACTION_FAILED"); }
-    const streams = streamRows(payload, row, id);
+    let payload = await invokeCentral(target, result.pageUrl);
+    let streams = streamRows(payload, row, id, false);
+    if (!streams.length) {
+      payload = await cloudstreamFallback(target, result.pageUrl, invokeCentral, 0);
+      streams = streamRows(payload, row, id, true);
+    }
     if (!streams.length) fail("NO_PLAYABLE_STREAM");
     return { streams };
   }

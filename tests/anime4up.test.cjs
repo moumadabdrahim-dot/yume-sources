@@ -144,7 +144,7 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.2.4');
+  assert.equal(manifest.version, '0.2.5');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
@@ -289,6 +289,17 @@ test('movie launch handles a single episode and refuses to choose among multiple
   assert.deepEqual(asJson(multi.episodes.map(row => row.nativeId)), ['episode:part-1', 'episode:part-2']);
   assert.equal((await api.getStreams({ id: 'movie:film' })).options.length, 1);
   await assert.rejects(api.getStreams({ id: 'movie:parts' }), /MOVIE_PART_SELECTION_REQUIRED/);
+});
+
+test('stale movie identity is corrected to a series when Anime4Up reports ONA episodes', async () => {
+  const { api } = load({
+    '/anime/fool-night/': details('Fool Night', 'ONA', episode('fool-night-2', 'الأونا 2') + episode('fool-night-1', 'الأونا 1'))
+  });
+  const result = await api.getDetails({ id: 'movie:fool-night' });
+  assert.equal(result.item.type, 'series');
+  assert.equal(result.item.nativeId, 'series:fool-night');
+  assert.equal(result.episodes.length, 2);
+  assert.equal(result.item.hasParentStreams, false);
 });
 
 test('listed playback options exclude download rows, and resolution calls the bridge once for the selection', async () => {

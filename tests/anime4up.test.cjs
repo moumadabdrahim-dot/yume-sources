@@ -13,6 +13,7 @@ const manifest = require('../plugins/anime4up/manifest.json');
 const base = 'https://animee4up.com';
 const list = '/' + encodeURIComponent('قائمة-الانمي') + '/';
 const movieList = '/anime-type/movie-3/';
+const action = '/anime-genre/' + encodeURIComponent('أكشن') + '/';
 const key = value => value.replace(/%[a-f0-9]{2}/gi, match => match.toUpperCase());
 
 // Tests use ordinary HTML. The tiny adapter covers the selectors used by the
@@ -143,7 +144,7 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '0.2.1');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
@@ -161,17 +162,18 @@ test('home builds independent rows and removes repeated titles globally', async 
         card('tv-latest', 'TV', 'Latest Show', 'الحلقة ١٢٫٥') +
         card('film-work', 'Movie', 'Film', 'الحلقة 1')) +
       widget('أحدث أنميات موسم خريف 2026', card('ova-work', 'OVA') + card('film-work', 'Movie', 'Film')),
+    [action]: grid(card('action-work', 'TV', 'Action Work')),
     [movieList]: grid(card('film-work', 'Movie', 'Film') + card('film-new', 'Movie', 'New Film'))
   });
   const result = asJson(await api.getHome());
   assert.deepEqual(result.sections.map(section => section.id),
-    ['pinned-series', 'latest-episodes', 'current-season-series', 'current-season-movies', 'latest-episode-movies']);
+    ['pinned-series', 'latest-episodes', 'current-season-series', 'action-series', 'latest-episode-movies']);
   const item = result.sections[1].items[0];
   assert.equal(item.nativeId, 'series:tv-latest');
   assert.equal(item.poster, base + '/poster.jpg');
   assert.deepEqual(item.badges, [{ kind: 'episode', text: 'الحلقة 12.5' }]);
   assert.equal(result.sections[2].items[0].type, 'series');
-  assert.equal(result.sections[3].items[0].type, 'movie');
+  assert.equal(result.sections[3].items[0].type, 'series');
   const ids = result.sections.flatMap(section => section.items.map(row => row.nativeId));
   assert.equal(new Set(ids).size, ids.length);
 });

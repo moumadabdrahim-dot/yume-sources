@@ -10,6 +10,7 @@
   const LIST = "/" + encodeURIComponent("قائمة-الانمي") + "/";
   const TV = "/anime-type/tv2/";
   const MOVIES = "/anime-type/movie-3/";
+  const ACTION = "/anime-genre/" + encodeURIComponent("أكشن") + "/";
   const ARCHIVE = "/episode/";
   const MAX_BODY = 2 * 1024 * 1024;
   const MAX_EPISODES = 5000;
@@ -29,14 +30,14 @@
     // this route; use it for both expansion and pagination of the home row.
     "latest-episode-movies": ["movie", MOVIES, true],
     "current-season-series": ["series", "", true, "current-season"],
-    "current-season-movies": ["movie", "", true, "current-season"],
+    "action-series": ["series", ACTION, true],
     "latest-series": ["series", TV, true], "latest-movies": ["movie", MOVIES, true],
     "browse-series": ["series", LIST, true], "browse-movies": ["movie", MOVIES, true]
   };
   const HOME = [
     ["pinned-series", "pinned-movies", /المثبتة|المثبّتة/],
     ["latest-episodes", "latest-episode-movies", /الحلقات المضافة/],
-    ["current-season-series", "current-season-movies", /أنميات موسم/],
+    ["current-season-series", "action-series", /أنميات موسم/],
     ["latest-series", "latest-movies", /^أحدث الأنميات$/]
   ];
   const EMBED_HOSTS = [
@@ -309,9 +310,11 @@
     const season = widget("current-season-series");
     if (season) {
       add("current-season-series", season.title, season.items.filter(item => item.type === "series"));
-      add("current-season-movies", season.title.replace(/أنميات/, "أفلام"),
-        season.items.filter(item => item.type === "movie"));
     }
+    try {
+      const action$ = await page(ACTION, "HOME_ACTION");
+      add("action-series", "أنميات الأكشن", listedItems(action$, "series"), true);
+    } catch (_) {}
     // The source homepage has no separate movie widget and can repeat a movie
     // in several sections. Build this row from the canonical movie archive and
     // deduplicate it against the rows already emitted above.

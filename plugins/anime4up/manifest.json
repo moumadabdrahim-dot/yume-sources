@@ -1,12 +1,12 @@
 {
   "name": "Anime4Up",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": 2,
   "scrapers": [{
     "id": "anime4up",
     "pluginId": "anime4up",
     "name": "Anime4Up",
-      "version": "0.2.0",
+      "version": "0.2.1",
     "filename": "anime4up.js",
     "apiVersion": 2,
     "enabled": true,
@@ -20,7 +20,7 @@
       {"id":"latest-episodes","title":"أخر الحلقات المضافة","type":"series","capabilities":["home","browse","pagination"],"homeOrder":20,"homeFallback":false},
       {"id":"latest-episode-movies","title":"أحدث الأفلام المضافة","type":"movie","capabilities":["home","browse","pagination"],"homeOrder":21,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
       {"id":"current-season-series","title":"أحدث أنميات الموسم","type":"series","capabilities":["home","browse","pagination"],"homeOrder":30,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
-      {"id":"current-season-movies","title":"أفلام الموسم","type":"movie","capabilities":["home","browse","pagination"],"homeOrder":31,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
+      {"id":"action-series","title":"أنميات الأكشن","type":"series","capabilities":["home","browse","pagination"],"homeOrder":31,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
       {"id":"latest-series","title":"أحدث الأنميات","type":"series","capabilities":["home","browse","pagination"],"homeOrder":40,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
       {"id":"latest-movies","title":"أحدث الأفلام","type":"movie","capabilities":["browse","pagination"],"homeOrder":41,"homeFallback":false,"filters":[{"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}]},
       {"id":"browse-series","title":"مسلسلات الأنمي","type":"series","discoverType":"series","capabilities":["browse","pagination"],"filters":[

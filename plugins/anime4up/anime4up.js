@@ -538,6 +538,12 @@
     const parsedEpisodeId = episodeId($, fetched.html);
     const rows = [];
     $("#episode-servers li[data-watch]").each((_, row) => {
+      // Anime4Up embeds two premium-only rows in the HTML even when the
+      // visible public player shows only the five ordinary servers.  They
+      // return premium-vps URLs and cannot be played by a normal account, so
+      // never expose them as selectable Yume options.
+      const classes = clean(row.attr("class"), 240).split(/\s+/).filter(Boolean);
+      if (classes.includes("watch-server-premium")) return;
       const raw = clean(row.attr("data-watch"), 8192);
       const target = playbackTarget(raw);
       if (!raw) return;
@@ -558,7 +564,11 @@
     const options = result.rows.filter(row => result.rows.filter(other => other.key === row.key).length === 1);
     if (!options.length) fail("AMBIGUOUS_WATCH_OPTIONS");
     return { options: options.slice(0, 40).map(row => ({ pluginId: ID, nativeId: args.id,
-      title: row.title, quality: row.quality || undefined, provider: "Anime4Up",
+      // Keep the canonical title and the compatibility aliases used by older
+      // Yume clients.  This prevents the UI from replacing real server names
+      // with generic labels such as "سيرفر 2".
+      title: row.title, label: row.title, name: row.title,
+      quality: row.quality || undefined, provider: "Anime4Up",
       token: JSON.stringify({ id: args.id, episode: result.episode.value, key: row.key, watchId: row.watchId }) })) };
   }
   function streamRows(payload, row, id, includeCookies) {
@@ -744,6 +754,13 @@
       const response = await externalRequest(embed, { headers: { Referer: referrer || target } });
       if (!response) continue;
       const body = unpackPacker(response.text).replace(/\\\//g, "/");
+      // Current Uqload embeds configure JWPlayer with an HLS master playlist
+      // inside the unpacked script (sources:[{file:"...master.m3u8?..."}]).
+      // The old extractor only looked for MP4 and therefore returned no
+      // source even though the browser player had a valid 25-minute stream.
+      const hls = Array.from(body.matchAll(/https?:\/\/[^"'<>\\\s]+\.m3u8(?:\?[^"'<>\\\s]*)?/gi))
+        .map(item => secureUrl(item[0])).filter(Boolean)[0];
+      if (hls) return hlsSources(hls, response.url, "Uqload", "1080p");
       const mp4 = /sources\s*:\s*\[\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i.exec(body);
       if (mp4) return payloadOf([source(mp4[1], "mp4", "Uqload", "1080p", { Referer: urlOrigin(response.url) + "/" })]);
       const sourceTag = /<source[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i.exec(body);
@@ -909,10 +926,14 @@
     const raw = (/<script[^>]*data-page=["']app["'][^>]*>([\s\S]*?)<\/script>/i.exec(page.text) || [])[1] ||
       ((/<[^>]+id=["']app["'][^>]+data-page=["']([^"']+)["']/i.exec(page.text) || [])[1]);
     if (!raw) return null;
-    let version;
-    try { version = JSON.parse(raw.replace(/&quot;/g, '"')).version; } catch (_) { return null; }
+    let version, component = "files/mirror/video";
+    try {
+      const pageData = JSON.parse(raw.replace(/&quot;/g, '"'));
+      version = pageData.version;
+      if (typeof pageData.component === "string" && pageData.component) component = pageData.component;
+    } catch (_) { return null; }
     const partial = await externalRequest(target, { headers: {
-      "X-Inertia": "true", "X-Inertia-Partial-Component": "files/mirror/video", "X-Inertia-Partial-Data": "streams",
+      "X-Inertia": "true", "X-Inertia-Partial-Component": component, "X-Inertia-Partial-Data": "streams",
       "X-Inertia-Version": version || "", "X-Requested-With": "XMLHttpRequest", Referer: target
     }});
     if (!partial) return null;

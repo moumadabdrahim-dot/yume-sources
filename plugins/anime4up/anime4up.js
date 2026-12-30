@@ -419,7 +419,10 @@
     });
     const type = typeFor(fields.get("نوع الأنمي"));
     if (!title || !type) fail("UNRECOGNIZED_DETAILS");
-    if (type !== id.kind) fail("DETAILS_TYPE_MISMATCH");
+    // A previous plugin version could cache an ONA/TV title as movie.  The
+    // site's detail page is authoritative: keep reading the real type instead
+    // of rejecting the stale movie identity, then return the canonical native
+    // id below so the app can migrate the cached item to series automatically.
     const genres = [];
     $(".anime-genres li a").each((_, link) => { const name = clean(link.text(), 70); if (name) genres.push(name); });
     const year = /\b(?:19|20)\d\d\b/.exec(fields.get("بداية العرض") || "");
@@ -447,7 +450,7 @@
     }
     if (rows.length > MAX_EPISODES) fail("EPISODE_LIMIT");
     const episodes = orderEpisodes(rows);
-    const item = { pluginId: ID, nativeId: id.value, type, title, searchTitle: title, alternateTitles,
+    const item = { pluginId: ID, nativeId: type + ":" + id.slug, type, title, searchTitle: title, alternateTitles,
       poster: image($(".anime-thumbnail img").first()),
       description: clean($(".anime-story").first().text(), 6000) || undefined,
       year: year ? Number(year[0]) : undefined, runtime: runtime ? Number(runtime[1]) : undefined,

@@ -83,13 +83,13 @@ function load(routes, extractor, cheerio = fixtureCheerio()) {
     module: { exports: {} },
     require(name) { assert.equal(name, 'cheerio'); return cheerio; },
     async fetch(url, options) {
-      assert.ok(url.startsWith(base + '/'), 'site request stays at the approved HTTPS origin');
+      const siteRequest = url.startsWith(base + '/');
       const route = key(url.slice(base.length));
       calls.push(route);
       assert.equal(options.redirect, 'manual');
       assert.ok(options.maxResponseBytes <= 4 * 1024 * 1024);
       const method = (options.method || 'GET').toUpperCase();
-      const fixture = routes[route];
+      const fixture = routes[siteRequest ? route : url];
       assert.notEqual(fixture, undefined, 'unexpected request ' + route);
       if (fixture === null) throw new Error('offline');
       const selected = method === 'POST' && fixture && fixture.post ? fixture.post : fixture;
@@ -377,6 +377,19 @@ test('existing Playmogo and internal Anime4Up targets reach the central bridge',
   await api.resolveStreamOption({ id: 'episode:known-hosts', token: options[0].token });
   await api.resolveStreamOption({ id: 'episode:known-hosts', token: options[1].token });
   assert.deepEqual(requests.map(request => request.url), [playmogo, vnx]);
+});
+
+test('Uqload fallback resolves the current .is host when the central extractor is empty', async () => {
+  const target = 'https://uqload.is/e/xxhtvm7dq6ct';
+  const embed = 'https://uqload.is/embed-xxhtvm7dq6ct.html';
+  const { api } = load({
+    '/episode/uqload/': watch(server('Uqload', 'FHD', target)),
+    [embed]: { body: '<script>sources: ["https://cdn.example.org/one-piece.mp4"]</script>' }
+  }, () => ({ streams: [] }));
+  const options = (await api.getStreams({ id: 'episode:uqload' })).options;
+  const result = asJson(await api.resolveStreamOption({ id: 'episode:uqload', token: options[0].token }));
+  assert.equal(result.streams[0].url, 'https://cdn.example.org/one-piece.mp4');
+  assert.equal(result.streams[0].type, 'mp4');
 });
 
 test('duplicate server entries differing only by a query grant are not resolved by guessing', async () => {

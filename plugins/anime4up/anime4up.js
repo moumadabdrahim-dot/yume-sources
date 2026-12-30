@@ -41,7 +41,7 @@
     ["latest-series", "latest-movies", /^أحدث الأنميات$/]
   ];
   const EMBED_HOSTS = [
-    "ok.ru", "odnoklassniki.ru", "vk.com", "vk.ru", "vkvideo.ru", "uqload.com", "uqload.to", "uqload.vc",
+    "ok.ru", "odnoklassniki.ru", "vk.com", "vk.ru", "vkvideo.ru", "uqload.com", "uqload.to", "uqload.vc", "uqload.is", "uqload.net", "uqload.io",
     "playmogo.com", "myvidplay.com", "4b.zby630s.shop", "megamax.me", "share4max.com", "mega.nz", "mega.co.nz",
     "voe.sx", "mp4upload.com", "doodstream.com", "dood.to", "dood.watch", "dood.so",
     "dood.wf", "dood.pm", "dood.yt", "dood.la", "dood.li", "dood.ws", "dsvplay.com", "ds2play.com",
@@ -617,6 +617,34 @@
       return typeof root.TextDecoder === "function" ? new root.TextDecoder().decode(bytes) : binary;
     } catch (_) { return ""; }
   }
+  function unpackPacker(html) {
+    let output = typeof html === "string" ? html : "";
+    const packed = /}\(\s*(['"])((?:\\.|[\s\S])*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['"])((?:\\.|[\s\S])*?)\5\.split\(\s*['"]\|['"]\s*\)/g;
+    const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+    const decodeQuoted = value => value.replace(/\\([\\'"{}])/g, "$1");
+    const token = (number, radix) => {
+      if (!Number.isInteger(number) || radix < 2 || radix > alphabet.length) return "";
+      let result = "";
+      do { result = alphabet[number % radix] + result; number = Math.floor(number / radix); } while (number > 0);
+      return result;
+    };
+    let match;
+    while ((match = packed.exec(html || ""))) {
+      const source = decodeQuoted(match[2]);
+      const radix = Number(match[3]);
+      const count = Number(match[4]);
+      const dictionary = decodeQuoted(match[6]).split("|");
+      let unpacked = source;
+      for (let index = count - 1; index >= 0; index--) {
+        const word = token(index, radix);
+        const replacement = dictionary[index];
+        if (!word || !replacement) continue;
+        unpacked = unpacked.replace(new RegExp("\\b" + word.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&") + "\\b", "g"), replacement);
+      }
+      output += "\n" + unpacked;
+    }
+    return output;
+  }
   function qualityText(value, fallback) {
     const text = clean(value, 40) || clean(fallback, 40);
     const match = /(?:2160|1440|1080|720|480|360|240)\s*[pP]?/i.exec(text);
@@ -705,6 +733,23 @@
     for (let i = 0; i < 10; i++) suffix += alphabet.charAt((Date.now() + i * 31) % alphabet.length);
     const finalUrl = base.text.trim() + suffix + "?token=" + encodeURIComponent(token) + "&expiry=" + Date.now();
     return payloadOf([source(finalUrl, "mp4", "DoodStream", "720p", { Referer: activeOrigin + "/" })]);
+  }
+  async function extractUqload(target, referrer) {
+    const match = /uqload\.[a-z]+\/(?:e\/|embed-)?([A-Za-z0-9_-]{8,})(?:\.html)?/i.exec(target);
+    if (!match) return null;
+    const incoming = urlHost(target).replace(/^www\./, "");
+    const domains = Array.from(new Set([incoming, "uqload.vc", "uqload.is", "uqload.net", "uqload.to"]));
+    for (const domain of domains) {
+      const embed = "https://" + domain + "/embed-" + match[1] + ".html";
+      const response = await externalRequest(embed, { headers: { Referer: referrer || target } });
+      if (!response) continue;
+      const body = unpackPacker(response.text).replace(/\\\//g, "/");
+      const mp4 = /sources\s*:\s*\[\s*["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i.exec(body);
+      if (mp4) return payloadOf([source(mp4[1], "mp4", "Uqload", "1080p", { Referer: urlOrigin(response.url) + "/" })]);
+      const sourceTag = /<source[^>]+src=["'](https?:\/\/[^"']+\.mp4[^"']*)["']/i.exec(body);
+      if (sourceTag) return payloadOf([source(sourceTag[1], "mp4", "Uqload", "1080p", { Referer: urlOrigin(response.url) + "/" })]);
+    }
+    return null;
   }
   async function extractGenericPage(target, referrer, title) {
     const response = await externalRequest(target, { headers: { Referer: referrer || target } });
@@ -898,6 +943,7 @@
       return payloadOf([source(target, type, "Anime4Up", undefined, referrer ? { Referer: referrer } : {})]);
     }
     if (host.includes("megamax") || host.includes("share4max")) return extractMegabox(target, referrer, bridge, depth);
+    if (host.includes("uqload")) return extractUqload(target, referrer);
     if (host.includes("dood") || host.includes("dsvplay") || host.includes("ds2play") || host.includes("doply") || host.includes("playmogo") || host.includes("myvidplay")) return extractDood(target, referrer);
     if (host.includes("voe.")) return extractVoe(target, referrer);
     if (host.includes("streamtape") || host.includes("shavetape")) return extractStreamTape(target, referrer);

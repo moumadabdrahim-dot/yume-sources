@@ -1,12 +1,12 @@
 {
   "name": "Anime4Up",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "apiVersion": 2,
   "scrapers": [{
     "id": "anime4up",
     "pluginId": "anime4up",
     "name": "Anime4Up",
-      "version": "0.2.7",
+      "version": "0.2.8",
     "filename": "anime4up.js",
     "apiVersion": 2,
     "enabled": true,
@@ -27,16 +27,12 @@
         {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10,"role":"exclusive"}},
         {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20,"role":"exclusive"}},
         {"key":"animeType","kind":"select","label":"النوع","dynamic":true,"options":[],"discoverPresentation":{"priority":30,"role":"exclusive"}},
-        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":40,"role":"exclusive"}},
-        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":50,"role":"exclusive"}},
-        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":60,"role":"exclusive"}}
+        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":40,"role":"exclusive"}}
       ]},
       {"id":"browse-movies","title":"أفلام الأنمي","type":"movie","discoverType":"movie","capabilities":["browse","pagination"],"filters":[
         {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10,"role":"exclusive"}},
         {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20,"role":"exclusive"}},
-        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":30,"role":"exclusive"}},
-        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":40,"role":"exclusive"}},
-        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":50,"role":"exclusive"}}
+        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":30,"role":"exclusive"}}
       ]}
     ],
     "searchGroups": [

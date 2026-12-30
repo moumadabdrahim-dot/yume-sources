@@ -143,7 +143,7 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.1.1');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
@@ -208,6 +208,23 @@ test('pagination accepts only server cursors for the same catalog or search', as
   const args = { catalogId: 'browse-series', type: 'series' };
   assert.equal((await api.getCatalog(args)).page.hasMore, true);
   assert.equal((await api.getCatalog({ ...args, cursor: list + 'page/2/' })).page.hasMore, false);
+});
+
+test('latest added movies use the movie listing and preserve pagination', async () => {
+  const next = movieList + 'page/2/';
+  const { api, calls } = load({
+    [movieList]: grid(card('film-a', 'Movie', 'Film A'), next),
+    [next]: grid(card('film-b', 'Movie', 'Film B'))
+  });
+  const args = { catalogId: 'latest-episode-movies', type: 'movie' };
+  const first = await api.getCatalog(args);
+  assert.deepEqual(asJson(first.items.map(item => item.nativeId)), ['movie:film-a']);
+  assert.equal(first.page.nextCursor, next);
+  assert.equal(first.page.hasMore, true);
+  const second = await api.getCatalog({ ...args, cursor: next });
+  assert.deepEqual(asJson(second.items.map(item => item.nativeId)), ['movie:film-b']);
+  assert.equal(second.page.hasMore, false);
+  assert.deepEqual(calls, [movieList, next]);
 });
 
 test('long sidebar preserves episode IDs, numbered order and fractional/special titles', async () => {

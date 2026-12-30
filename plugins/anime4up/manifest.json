@@ -1,12 +1,12 @@
 {
   "name": "Anime4Up",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "apiVersion": 2,
   "scrapers": [{
     "id": "anime4up",
     "pluginId": "anime4up",
     "name": "Anime4Up",
-      "version": "0.2.4",
+      "version": "0.2.5",
     "filename": "anime4up.js",
     "apiVersion": 2,
     "enabled": true,

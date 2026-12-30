@@ -144,7 +144,7 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.2.3');
+  assert.equal(manifest.version, '0.2.4');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
@@ -390,6 +390,34 @@ test('Uqload fallback resolves the current .is host when the central extractor i
   const result = asJson(await api.resolveStreamOption({ id: 'episode:uqload', token: options[0].token }));
   assert.equal(result.streams[0].url, 'https://cdn.example.org/one-piece.mp4');
   assert.equal(result.streams[0].type, 'mp4');
+});
+
+test('Uqload fallback resolves the current packed HLS master playlist', async () => {
+  const target = 'https://uqload.is/e/xxhtvm7dq6ct';
+  const embed = 'https://uqload.vc/embed-xxhtvm7dq6ct.html';
+  const master = 'https://strm2.uqload.vc/hls2/04/02275/xxhtvm7dq6ct_n/master.m3u8?token=fixture';
+  const variant = 'https://strm2.uqload.vc/hls2/04/02275/xxhtvm7dq6ct_n/index-v1-a1.m3u8?token=fixture';
+  const { api } = load({
+    '/episode/uqload-hls/': watch(server('Uqload', 'FHD', target)),
+    '/episode/uqload-hls/?a4sl_media=1': { post: { body: JSON.stringify({ play: target }) } },
+    [embed]: { body: '<script>eval(function(p,a,c,k,e,d){return p}(\'jwplayer().setup({sources:[{file:"' + master + '"}]})\',10,0,\'\'.split(\'|\')))</script>' },
+    [master]: { body: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360\n' + variant, mime: 'application/vnd.apple.mpegurl' }
+  }, () => ({ streams: [] }));
+  const options = (await api.getStreams({ id: 'episode:uqload-hls' })).options;
+  const result = asJson(await api.resolveStreamOption({ id: 'episode:uqload-hls', token: options[0].token }));
+  assert.equal(result.streams[0].type, 'hls');
+  assert.equal(result.streams[0].url, variant);
+});
+
+test('premium Anime4Up rows are hidden while public server names remain intact', async () => {
+  const { api } = load({ '/episode/public-only/':
+    watch(server('anime4up2', 'Multi', 'opaque-1'), server('megamax', 'FHD', 'opaque-2'),
+      server('uqload', 'FHD', 'opaque-3'))
+      .replace('</ul>', '<li class="watch-server-premium" data-watch="opaque-premium"><bdi class="watch-server-name">Anime4up1 Premium</bdi></li></ul>')
+  });
+  const result = await api.getStreams({ id: 'episode:public-only' });
+  assert.deepEqual(asJson(result.options.map(item => item.title)), ['anime4up2', 'megamax', 'uqload']);
+  assert.deepEqual(asJson(result.options.map(item => item.label)), ['anime4up2', 'megamax', 'uqload']);
 });
 
 test('duplicate server entries differing only by a query grant are not resolved by guessing', async () => {

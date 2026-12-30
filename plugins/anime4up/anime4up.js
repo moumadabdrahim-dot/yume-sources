@@ -880,7 +880,7 @@
       for (const mirror of (quality && Array.isArray(quality.mirrors) ? quality.mirrors : [])) {
         const link = secureUrl(mirror && mirror.link);
         if (!link) continue;
-        let result = typeof bridge === "function" ? await bridge(link, target) : null;
+        let result = typeof bridge === "function" ? await bridge(link, target, mirror.driver, q) : null;
         if (!result || !Array.isArray(result.streams) || !result.streams.length) result = await cloudstreamFallback(link, target, bridge, (depth || 0) + 1);
         if (result && Array.isArray(result.streams)) {
           for (const item of result.streams) if (!item.quality) item.quality = q;
@@ -919,11 +919,13 @@
     }
     return extractVnx(target, referrer);
   }
-  async function invokeCentral(url, referrer) {
+  async function invokeCentral(url, referrer, serverName, qualityHint) {
     if (typeof root.__yume_extract_v1 !== "function") return null;
     try {
-      const raw = await root.__yume_extract_v1(JSON.stringify({ scopeId: ID, url, referrer,
-        timeoutMs: 18000, perAttemptTimeoutMs: 6000 }));
+      const request = { scopeId: ID, url, referrer, timeoutMs: 18000, perAttemptTimeoutMs: 6000 };
+      if (serverName) request.serverName = serverName;
+      if (qualityHint) request.qualityHint = qualityHint;
+      const raw = await root.__yume_extract_v1(JSON.stringify(request));
       return typeof raw === "string" ? JSON.parse(raw) : raw;
     } catch (_) { return null; }
   }
@@ -940,7 +942,7 @@
     if (matches.length !== 1) fail(matches.length ? "AMBIGUOUS_WATCH_OPTIONS" : "STALE_OPTION");
     const row = matches[0];
     const target = await requestWatchMedia(result, row);
-    let payload = await invokeCentral(target, result.pageUrl);
+    let payload = await invokeCentral(target, result.pageUrl, row.title, row.quality);
     let streams = streamRows(payload, row, id, false);
     if (!streams.length) {
       payload = await cloudstreamFallback(target, result.pageUrl, invokeCentral, 0);

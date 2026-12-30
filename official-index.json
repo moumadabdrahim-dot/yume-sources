@@ -38,11 +38,11 @@
     {
       "id": "anime4up",
       "name": "Anime4Up",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "apiVersion": 2,
       "autoInstall": true,
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime4up/manifest.json",
-      "manifestSha256": "a398ebe2559d8c99eb2e1c4d10fd3d82c8d18c7a2235d6242408873d8b6294ba",
+      "manifestSha256": "ebdf7e2eda5f2dda8a4a27e0c9fc42eb2d3b0f2ab3421e48c6e756a65f1a3c60",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime4up/anime4up.js",
       "scriptSha256": "7e5b451926f4ebfcd246ff7a1f171c8090bdd3a37354e3876fdb35708af2afb2",
       "capabilities": [

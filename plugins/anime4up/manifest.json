@@ -1,0 +1,38 @@
+{
+  "name": "Anime4Up",
+  "version": "0.1.0",
+  "apiVersion": 2,
+  "scrapers": [{
+    "id": "anime4up",
+    "pluginId": "anime4up",
+    "name": "Anime4Up",
+    "version": "0.1.0",
+    "filename": "anime4up.js",
+    "apiVersion": 2,
+    "enabled": true,
+    "autoInstall": true,
+    "supportedTypes": ["tv", "movie"],
+    "contentLanguage": ["ar"],
+    "capabilities": ["home", "search", "details", "streams"],
+    "catalogs": [
+      {"id":"pinned-series","title":"الأنميات المثبتة","type":"series","capabilities":["home"],"homeOrder":10,"homeFallback":false},
+      {"id":"pinned-movies","title":"الأفلام المثبتة","type":"movie","capabilities":["home"],"homeOrder":11,"homeFallback":false},
+      {"id":"latest-episodes","title":"أخر الحلقات المضافة","type":"series","capabilities":["home","browse","pagination"],"homeOrder":20,"homeFallback":false},
+      {"id":"latest-episode-movies","title":"أحدث الأفلام المضافة","type":"movie","capabilities":["home","browse","pagination"],"homeOrder":21,"homeFallback":false},
+      {"id":"current-season-series","title":"أحدث أنميات الموسم","type":"series","capabilities":["home"],"homeOrder":30,"homeFallback":false},
+      {"id":"current-season-movies","title":"أفلام الموسم","type":"movie","capabilities":["home"],"homeOrder":31,"homeFallback":false},
+      {"id":"latest-series","title":"أحدث الأنميات","type":"series","capabilities":["home"],"homeOrder":40,"homeFallback":false},
+      {"id":"latest-movies","title":"أحدث الأفلام","type":"movie","capabilities":["home"],"homeOrder":41,"homeFallback":false},
+      {"id":"browse-series","title":"مسلسلات الأنمي","type":"series","discoverType":"series","capabilities":["browse","pagination"],"filters":[
+        {"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}
+      ]},
+      {"id":"browse-movies","title":"أفلام الأنمي","type":"movie","discoverType":"movie","capabilities":["browse","pagination"],"filters":[
+        {"key":"route","kind":"select","label":"التصفية","dynamic":true,"options":[]}
+      ]}
+    ],
+    "searchGroups": [
+      {"id":"series","title":"مسلسلات Anime4Up","types":["series"],"displayType":"series","pagination":true},
+      {"id":"movies","title":"أفلام Anime4Up","types":["movie"],"displayType":"movie","pagination":true}
+    ]
+  }]
+}

@@ -18,7 +18,12 @@
   ];
   const CATALOGS = {
     "browse-series": ["series", LIST, true], "browse-movies": ["movie", MOVIES, true],
-    "latest-episodes": ["series", ARCHIVE], "latest-episode-movies": ["movie", ARCHIVE]
+    "latest-episodes": ["series", ARCHIVE],
+    // The episode archive mixes series and movies on the home page, but its
+    // paginated listing is episode-oriented and is not a reliable movie
+    // catalog. Anime4Up exposes the complete, newest-first movie listing at
+    // this route; use it for both expansion and pagination of the home row.
+    "latest-episode-movies": ["movie", MOVIES]
   };
   const HOME = [
     ["pinned-series", "pinned-movies", /المثبتة|المثبّتة/],

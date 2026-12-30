@@ -27,7 +27,7 @@
     ["latest-series", "latest-movies", /^أحدث الأنميات$/]
   ];
   const EMBED_HOSTS = [
-    "ok.ru", "odnoklassniki.ru", "vk.com", "vkvideo.ru", "uqload.com", "uqload.to", "uqload.vc",
+    "ok.ru", "odnoklassniki.ru", "vk.com", "vk.ru", "vkvideo.ru", "uqload.com", "uqload.to", "uqload.vc",
     "playmogo.com", "4b.zby630s.shop", "megamax.me", "share4max.com", "mega.nz", "mega.co.nz",
     "voe.sx", "mp4upload.com", "doodstream.com", "dood.to", "dood.watch", "dood.so",
     "dood.wf", "dood.pm", "dood.yt", "dood.la", "dood.li", "dood.ws"

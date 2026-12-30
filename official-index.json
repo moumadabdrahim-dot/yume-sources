@@ -44,7 +44,7 @@
       "manifestUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime4up/manifest.json",
       "manifestSha256": "65482c35d693673cb527475ab8b5952d1e1ee318237ca27fc712d0dbbcffa749",
       "scriptUrl": "https://raw.githubusercontent.com/moumadabdrahim-dot/yume-sources/main/plugins/anime4up/anime4up.js",
-      "scriptSha256": "5fc804518620309d5535ebde910b6d524e96d3eb01296a7b3472e2c69d0ddb93",
+      "scriptSha256": "78cb100191d7f52240bc4a2e26125a5c8916e58940cb2ace0198eb05f334408f",
       "capabilities": [
         "home",
         "search",

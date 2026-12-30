@@ -144,11 +144,12 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
 
 test('stable v2 manifest is included in the official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.2.5');
+  assert.equal(manifest.version, '0.2.6');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
   assert.equal(scraper.enabled, true);
   assert.equal(scraper.autoInstall, true);
+  assert.deepEqual(scraper.supportedTypes, ['series', 'movie']);
   const configured = JSON.parse(generate(repo));
   const published = JSON.parse(fs.readFileSync(path.join(repo, 'official-index.json'), 'utf8'));
   assert.deepEqual(configured, published);

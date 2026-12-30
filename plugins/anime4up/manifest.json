@@ -24,19 +24,19 @@
       {"id":"latest-series","title":"أحدث الأنميات","type":"series","capabilities":["home","browse","pagination"],"homeOrder":40,"homeFallback":false},
       {"id":"latest-movies","title":"أحدث الأفلام","type":"movie","capabilities":["browse","pagination"],"homeOrder":41,"homeFallback":false},
       {"id":"browse-series","title":"مسلسلات الأنمي","type":"series","discoverType":"series","capabilities":["browse","pagination"],"filters":[
-        {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10}},
-        {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20}},
-        {"key":"animeType","kind":"select","label":"النوع","dynamic":true,"options":[],"discoverPresentation":{"priority":30}},
-        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":40}},
-        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":50}},
-        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":60}}
+        {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10,"role":"exclusive"}},
+        {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20,"role":"exclusive"}},
+        {"key":"animeType","kind":"select","label":"النوع","dynamic":true,"options":[],"discoverPresentation":{"priority":30,"role":"exclusive"}},
+        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":40,"role":"exclusive"}},
+        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":50,"role":"exclusive"}},
+        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":60,"role":"exclusive"}}
       ]},
       {"id":"browse-movies","title":"أفلام الأنمي","type":"movie","discoverType":"movie","capabilities":["browse","pagination"],"filters":[
-        {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10}},
-        {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20}},
-        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":30}},
-        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":40}},
-        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":50}}
+        {"key":"category","kind":"select","label":"القسم","dynamic":true,"options":[],"discoverPresentation":{"priority":10,"role":"exclusive"}},
+        {"key":"genre","kind":"select","label":"التصنيف","dynamic":true,"options":[],"discoverPresentation":{"priority":20,"role":"exclusive"}},
+        {"key":"season","kind":"select","label":"الموسم","dynamic":true,"options":[],"discoverPresentation":{"priority":30,"role":"exclusive"}},
+        {"key":"englishLetter","kind":"select","label":"الحرف الإنجليزي","dynamic":true,"options":[],"discoverPresentation":{"priority":40,"role":"exclusive"}},
+        {"key":"arabicLetter","kind":"select","label":"الحرف العربي","dynamic":true,"options":[],"discoverPresentation":{"priority":50,"role":"exclusive"}}
       ]}
     ],
     "searchGroups": [

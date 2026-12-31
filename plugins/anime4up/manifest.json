@@ -9,7 +9,7 @@
       "version": "0.2.8",
     "filename": "anime4up.js",
     "apiVersion": 2,
-    "enabled": true,
+    "enabled": false,
     "autoInstall": true,
     "supportedTypes": ["series", "movie"],
     "contentLanguage": ["ar"],

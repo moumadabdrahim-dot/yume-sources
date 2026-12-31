@@ -142,18 +142,19 @@ const filterHtml = grid(card('tv-work', 'TV') + card('film-work', 'Movie')) +
   '<div class="e-alphabetical-filter"><a href="/en-anime-letter/o/">O</a></div>' +
   '<div class="a-alphabetical-filter"><a href="/ar-anime-letter/w/">و</a></div>';
 
-test('stable v2 manifest is included in the official index', () => {
+test('disabled Anime4Up manifest is excluded from the active official index', () => {
   const scraper = manifest.scrapers[0];
-  assert.equal(manifest.version, '0.2.6');
+  assert.equal(manifest.version, '0.2.8');
   assert.equal(scraper.version, manifest.version);
   assert.equal(scraper.apiVersion, 2);
-  assert.equal(scraper.enabled, true);
+  assert.equal(scraper.enabled, false);
   assert.equal(scraper.autoInstall, true);
   assert.deepEqual(scraper.supportedTypes, ['series', 'movie']);
   const configured = JSON.parse(generate(repo));
   const published = JSON.parse(fs.readFileSync(path.join(repo, 'official-index.json'), 'utf8'));
   assert.deepEqual(configured, published);
-  assert.equal(configured.plugins.some(plugin => plugin.id === 'anime4up'), true);
+  assert.equal(configured.plugins.some(plugin => plugin.id === 'anime4up'), false);
+  assert.ok(configured.disabledPluginIds.includes('anime4up'));
 });
 
 test('home builds independent rows and removes repeated titles globally', async () => {
